@@ -95,7 +95,9 @@ At startup the server waits for the Breeze engine (it refuses connections while 
 
 Breeze's WebSocket endpoint is discovered from `GET /health` (`ws_port`); set
 `BREEZE_TTS_WS_URL` when the engine is behind a proxy or health discovery is
-unavailable. The engine must have WebSocket support enabled. Each session is
+unavailable. The engine must have WebSocket support enabled. The ready frame
+may label signed 16-bit little-endian PCM as either `s16le` or `pcm_s16le`; both
+are accepted and normalized by the client. Each session is
 owned by this MCP process and is closed on shutdown; it is not restored after a
 restart. Sessions expire after the idle timeout and are limited by concurrent
 session count, input characters, and output bytes. The defaults are four active

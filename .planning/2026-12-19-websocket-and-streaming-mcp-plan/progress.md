@@ -33,6 +33,8 @@
 
 - Follow-up Phase 6: implemented opt-in same-origin browser WebSocket gateway with session-bound control protocol, authenticated non-loopback binding, streamed PCM fan-out and bounded backpressure, plus browser incremental AudioContext playback/input UI at `/browser`. Added `npm run dev:browser`, packaged `web/`, documented setup/security, and mock bridge test.
 - Follow-up verification: `npm run build`, `npm run test:browser`, `npm run test:e2e`, `test/breeze-websocket.test.ts`, `test/streaming-wav.test.ts`, and `test/speech-sessions.test.ts` all passed. Legacy e2e reports expected connection errors because Breeze is not running, but assertions pass; live engine playback remains unverified.
+- Diagnosed a real-engine handshake rejection from Windows: `/health` correctly reported `ws_port: 1924`, and direct WebSocket connection returned `ready` with `format: "s16le"`. Client originally required `pcm_s16le`, incorrectly rejecting that equivalent PCM label.
+- Compatibility follow-up: accept `s16le` and `pcm_s16le`, normalize both to `pcm_s16le`, and add a mock regression test for the short label. `npm run build`, `npx tsx test/breeze-websocket.test.ts`, and `npx tsx test/browser-bridge.test.ts` passed.
 
 ### Test Results
 | Test | Expected | Actual | Status |
@@ -44,7 +46,7 @@
 | MCP streaming session integration | MCP tool discovery/start/send/update/end/status with fake Breeze HTTP/WS | `MCP_SPEECH_SESSION_E2E_OK` | passed |
 | Production dependency audit | No vulnerable production packages | `npm audit --omit=dev`: zero vulnerabilities | passed |
 | Live Breeze engine/GPU integration | Verify against actual engine version/hardware | Not run; requires external engine | deferred |
-| Plan format validation | Native planning file format valid | Passed (5 phases) | passed |
+| Plan format validation | Native planning file format valid | Passed (6 phases; follow-up compatibility note recorded) | passed |
 
 ### Errors
 | Error | Resolution |
