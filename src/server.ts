@@ -39,6 +39,16 @@ import {
 	parseDirectives,
 	summarizeDirectiveReport,
 } from "./directives.ts";
+import {
+	cancelSpeechSession,
+	endSpeechSession,
+	getSpeechSession,
+	listSpeechSessions,
+	sendSpeechText,
+	startSpeechSession,
+	updateSpeechInstruction,
+	shutdownSpeechSessions,
+} from "./speechSessions.ts";
 
 function log(...parts: unknown[]): void {
 	console.error("[breeze-tts-mcp]", ...parts);
@@ -242,6 +252,130 @@ server.registerTool(
 	async () => ({
 		content: [{ type: "text" as const, text: describeSpeechJobs() }],
 	}),
+);
+
+server.registerTool(
+	"startSpeechSession",
+	{
+		title: "Start a streaming speech session",
+		description:
+			"Open a process-local Breeze WebSocket session for incremental text and audio. Use sendSpeechText repeatedly, updateSpeechSession to change delivery, then endSpeechSession to finalize. Local playback streams as chunks arrive by default; playbackMode 'after' waits for the final WAV. MCP clients receive status and the completed WAV path, not raw audio frames.",
+		inputSchema: {
+			voiceId: z.string().optional().describe("Saved Breeze voice id. Omit only when designVoice is true."),
+			designVoice: z.boolean().default(false).describe("Design a voice from instruction instead of using a saved voice."),
+			instruction: z.string().max(2000).optional().describe("Voice design description or delivery instruction."),
+			refText: z.string().max(10000).optional().describe("Exact reference transcript for a cloned voice, when required by the engine."),
+			cfgScale: z.number().min(1).max(5).optional(),
+			seed: z.number().int().optional(),
+			temperature: z.number().min(0).max(2).optional(),
+			topK: z.number().int().min(1).max(100).optional(),
+			splitChars: z.number().int().min(1).max(2000).optional(),
+			play: z.boolean().default(true).describe("Play generated audio on this machine."),
+			playbackMode: z.enum(["stream", "after"]).default("stream").describe("Stream local playback as PCM arrives, or wait for the final WAV."),
+		},
+	},
+	async ({ voiceId, designVoice, instruction, refText, cfgScale, seed, temperature, topK, splitChars, play, playbackMode }) => {
+		try {
+			if (designVoice && !instruction) throw new Error("designVoice requires an instruction describing the voice");
+			if (designVoice && voiceId) throw new Error("Omit voiceId when designVoice is true");
+			const session = await startSpeechSession({
+				voiceId: designVoice ? undefined : (voiceId ?? BREEZE_TTS_VOICE),
+				instruction, refText, cfgScale, seed, temperature, topK, splitChars, play, playbackMode,
+			});
+			return { content: [{ type: "text" as const, text: `Speech session ${session.id} is ${session.state}. Send text with sendSpeechText, then call endSpeechSession. Default local playback streams as chunks arrive.` }] };
+		} catch (error) {
+			return { content: [{ type: "text" as const, text: `Error starting speech session: ${error}` }], isError: true };
+		}
+	},
+);
+
+server.registerTool(
+	"sendSpeechText",
+	{
+		title: "Send text to a speech session",
+		description: "Append up to 50,000 characters to an active session. Breeze begins speaking completed sentences as they arrive. `flush` forces the buffered text to speak as one piece.",
+		inputSchema: {
+			sessionId: z.string().uuid(),
+			text: z.string().min(1).max(50000),
+			flush: z.boolean().default(false),
+		},
+	},
+	async ({ sessionId, text, flush }) => {
+		try {
+			const session = await sendSpeechText(sessionId, text, flush);
+			return { content: [{ type: "text" as const, text: `Accepted ${text.length} characters for session ${session.id}; state=${session.state}, audioBytes=${session.bytesReceived}.` }] };
+		} catch (error) {
+			return { content: [{ type: "text" as const, text: `Error sending speech text: ${error}` }], isError: true };
+		}
+	},
+);
+
+server.registerTool(
+	"updateSpeechSession",
+	{
+		title: "Change speech session delivery",
+		description: "Change delivery instruction for pieces queued after this update. Already queued/in-flight pieces retain their earlier instruction.",
+		inputSchema: { sessionId: z.string().uuid(), instruction: z.string().min(1).max(2000) },
+	},
+	async ({ sessionId, instruction }) => {
+		try {
+			const session = await updateSpeechInstruction(sessionId, instruction);
+			return { content: [{ type: "text" as const, text: `Instruction updated for future pieces in ${session.id}.` }] };
+		} catch (error) {
+			return { content: [{ type: "text" as const, text: `Error updating speech session: ${error}` }], isError: true };
+		}
+	},
+);
+
+server.registerTool(
+	"endSpeechSession",
+	{
+		title: "Finish a speech session",
+		description: "Send any final text, flush buffered speech, wait for completion, and finalize the session WAV. This returns the saved file path and actual duration; use speechSessionStatus for progress before ending.",
+		inputSchema: { sessionId: z.string().uuid(), finalText: z.string().max(50000).optional() },
+	},
+	async ({ sessionId, finalText }) => {
+		try {
+			const session = await endSpeechSession(sessionId, finalText);
+			return { content: [{ type: "text" as const, text: `Speech session ${session.id} ${session.state}. Duration: ${session.audioSeconds ?? 0}s. Saved: ${session.wavPath ?? "no audio"}. ${session.playbackNote ?? ""}` }] };
+		} catch (error) {
+			return { content: [{ type: "text" as const, text: `Error ending speech session: ${error}` }], isError: true };
+		}
+	},
+);
+
+server.registerTool(
+	"cancelSpeechSession",
+	{
+		title: "Cancel a speech session",
+		description: "Interrupt Breeze generation and discard buffered text. Audio already received is saved as a partial WAV when valid.",
+		inputSchema: { sessionId: z.string().uuid() },
+	},
+	async ({ sessionId }) => {
+		try {
+			const session = await cancelSpeechSession(sessionId);
+			return { content: [{ type: "text" as const, text: `Speech session ${session.id} is ${session.state}.${session.wavPath ? ` Partial audio saved: ${session.wavPath}` : " No audio was generated."}` }] };
+		} catch (error) {
+			return { content: [{ type: "text" as const, text: `Error cancelling speech session: ${error}` }], isError: true };
+		}
+	},
+);
+
+server.registerTool(
+	"speechSessionStatus",
+	{
+		title: "Check speech session status",
+		description: "Get the current state, queued/speaking status, generated byte count, and completed WAV path for one session, or list recent sessions.",
+		inputSchema: { sessionId: z.string().uuid().optional() },
+	},
+	async ({ sessionId }) => {
+		try {
+			const value = sessionId ? getSpeechSession(sessionId) : listSpeechSessions();
+			return { content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }] };
+		} catch (error) {
+			return { content: [{ type: "text" as const, text: `Error checking speech session: ${error}` }], isError: true };
+		}
+	},
 );
 
 server.registerTool(
@@ -914,6 +1048,16 @@ async function main(): Promise<void> {
 	const transport = new StdioServerTransport();
 	await server.connect(transport);
 	log("connected over stdio");
+}
+
+let shutdownStarted = false;
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+	process.once(signal, () => {
+		if (shutdownStarted) return;
+		shutdownStarted = true;
+		log(`${signal}: closing active speech sessions`);
+		void shutdownSpeechSessions().finally(() => process.exit(signal === "SIGINT" ? 130 : 0));
+	});
 }
 
 main().catch((error) => {

@@ -1,0 +1,304 @@
+import { randomUUID } from "node:crypto";
+import { StreamingWavWriter } from "./streamingWav.ts";
+import { BreezeWebSocketSession, type BreezeSessionOptions, type SessionState } from "./breezeWebSocket.ts";
+import { openStreamingPlayback, playWavFile, type StreamingPlaybackSink } from "./speech.ts";
+
+const MAX_ACTIVE = envInt("BREEZE_TTS_MAX_SESSIONS", 4, 1, 16);
+const MAX_RETAINED = envInt("BREEZE_TTS_SESSION_HISTORY", 40, 5, 200);
+const MAX_TEXT_CHARS = envInt("BREEZE_TTS_SESSION_MAX_CHARS", 100_000, 1_000, 1_000_000);
+const MAX_AUDIO_BYTES = envInt("BREEZE_TTS_SESSION_MAX_BYTES", 128 * 1024 * 1024, 1024, 0xffff_ff00);
+const IDLE_MS = envInt("BREEZE_TTS_SESSION_IDLE_MS", 10 * 60_000, 10_000, 24 * 60 * 60_000);
+
+type PlaybackMode = "stream" | "after";
+export type ManagedSessionState = "connecting" | "ready" | "generating" | "ending" | "done" | "cancelled" | "error";
+
+interface ManagedSession {
+	id: string;
+	createdAt: number;
+	updatedAt: number;
+	state: ManagedSessionState;
+	voiceId?: string;
+	play: boolean;
+	playbackMode: PlaybackMode;
+	breeze: BreezeWebSocketSession;
+	writer: StreamingWavWriter;
+	sampleRate: number;
+	format?: string;
+	textChars: number;
+	bytesReceived: number;
+	speaking?: string;
+	queued: boolean;
+	playback?: StreamingPlaybackSink;
+	playbackNote?: string;
+	ioChain: Promise<void>;
+	commandChain: Promise<void>;
+	idleTimer?: NodeJS.Timeout;
+	wavPath?: string;
+	audioSeconds?: number;
+	error?: string;
+	finalizePromise?: Promise<SessionSnapshot>;
+}
+
+export interface SessionSnapshot {
+	id: string;
+	state: ManagedSessionState;
+	createdAt: string;
+	updatedAt: string;
+	voiceId?: string;
+	play: boolean;
+	playbackMode: PlaybackMode;
+	textChars: number;
+	bytesReceived: number;
+	audioSeconds?: number;
+	speaking?: string;
+	queued: boolean;
+	wavPath?: string;
+	playbackNote?: string;
+	error?: string;
+}
+
+export interface StartSessionOptions extends BreezeSessionOptions {
+	play?: boolean;
+	playbackMode?: PlaybackMode;
+}
+
+const sessions = new Map<string, ManagedSession>();
+let pendingStarts = 0;
+
+export async function startSpeechSession(options: StartSessionOptions = {}): Promise<SessionSnapshot> {
+	pruneHistory();
+	const active = [...sessions.values()].filter((session) => isActive(session.state)).length;
+	if (active + pendingStarts >= MAX_ACTIVE) throw new Error(`At most ${MAX_ACTIVE} speech sessions may be active at once`);
+	pendingStarts += 1;
+	const id = randomUUID();
+	let writer: StreamingWavWriter | undefined;
+	let breeze: BreezeWebSocketSession | undefined;
+	try {
+		writer = await StreamingWavWriter.create({ id, maxBytes: MAX_AUDIO_BYTES });
+		breeze = await BreezeWebSocketSession.connect();
+		const now = Date.now();
+		const record: ManagedSession = {
+			id, createdAt: now, updatedAt: now, state: "ready", voiceId: options.voiceId,
+			play: options.play ?? true, playbackMode: options.playbackMode ?? "stream",
+			breeze, writer, sampleRate: breeze.sampleRate ?? 24_000, format: breeze.format,
+			textChars: 0, bytesReceived: 0, queued: false,
+			ioChain: Promise.resolve(), commandChain: Promise.resolve(),
+		};
+		sessions.set(id, record);
+		breeze.on("audio", (chunk: Buffer) => acceptAudio(record, chunk));
+		breeze.on("speaking", (message: { text?: unknown }) => {
+			record.speaking = typeof message.text === "string" ? message.text : undefined;
+			record.queued = false;
+			touch(record);
+		});
+		breeze.on("queued", () => { record.queued = true; touch(record); });
+		breeze.on("sessionError", (error: Error) => { void failSession(record, error); });
+		await breeze.start({
+			voiceId: options.voiceId,
+			instruction: options.instruction,
+			refText: options.refText,
+			cfgScale: options.cfgScale,
+			seed: options.seed,
+			temperature: options.temperature,
+			topK: options.topK,
+			splitChars: options.splitChars,
+		});
+		record.state = "generating";
+		touch(record);
+		return snapshot(record);
+	} catch (error) {
+		if (breeze) await breeze.close();
+		if (writer) await writer.discard();
+		sessions.delete(id);
+		throw error;
+	} finally {
+		pendingStarts -= 1;
+	}
+}
+
+export async function sendSpeechText(id: string, text: string, flush = false): Promise<SessionSnapshot> {
+	const record = requireSession(id);
+	if (record.state !== "generating") throw new Error(`Session ${id} is not accepting text (${record.state})`);
+	if (text.length === 0) throw new Error("Text must not be empty");
+	if (text.length > 50_000) throw new Error("A single text submission is limited to 50,000 characters");
+	if (record.textChars + text.length > MAX_TEXT_CHARS) throw new Error(`Session text exceeds the ${MAX_TEXT_CHARS}-character limit`);
+	record.textChars += text.length;
+	touch(record);
+	await enqueueCommand(record, () => record.breeze.sendText(text, flush));
+	return snapshot(record);
+}
+
+export async function updateSpeechInstruction(id: string, instruction: string): Promise<SessionSnapshot> {
+	const record = requireSession(id);
+	if (record.state !== "generating") throw new Error(`Session ${id} cannot change instruction (${record.state})`);
+	await enqueueCommand(record, () => record.breeze.updateInstruction(instruction));
+	touch(record);
+	return snapshot(record);
+}
+
+export async function endSpeechSession(id: string, finalText?: string): Promise<SessionSnapshot> {
+	const record = requireSession(id);
+	if (record.finalizePromise) return record.finalizePromise;
+	if (record.state !== "generating") throw new Error(`Session ${id} cannot end (${record.state})`);
+	if (finalText && record.textChars + finalText.length > MAX_TEXT_CHARS) throw new Error(`Session text exceeds the ${MAX_TEXT_CHARS}-character limit`);
+	if (finalText) record.textChars += finalText.length;
+	record.state = "ending";
+	touch(record);
+	record.finalizePromise = (async () => {
+		await enqueueCommand(record, async () => {
+			await record.breeze.end(finalText);
+		});
+		await record.ioChain;
+		const result = await record.writer.finalize(record.sampleRate);
+		record.wavPath = result.wavPath;
+		record.audioSeconds = result.audioSeconds;
+		if (record.play && record.playbackMode === "stream" && record.playback) {
+			await record.playback.end();
+			record.playbackNote = record.playback.available
+				? `Streamed locally through ${record.playback.playerName}.`
+				: `Live player unavailable${record.playback.playerName ? ` (${record.playback.playerName} does not accept raw PCM)` : ""}; saved WAV is ready.`;
+		} else if (record.play && record.playbackMode === "after") {
+			record.playbackNote = await playWavFile(record.wavPath);
+		} else {
+			record.playbackNote = "Local playback disabled.";
+		}
+		record.state = "done";
+		touch(record);
+		return snapshot(record);
+	})().catch(async (error: unknown) => {
+		await failSession(record, error instanceof Error ? error : new Error(String(error)));
+		throw error;
+	});
+	return record.finalizePromise;
+}
+
+export async function cancelSpeechSession(id: string): Promise<SessionSnapshot> {
+	const record = requireSession(id);
+	if (record.state === "done" || record.state === "cancelled" || record.state === "error") return snapshot(record);
+	if (record.finalizePromise) throw new Error(`Session ${id} is currently ending`);
+	record.state = "ending";
+	clearTimeout(record.idleTimer);
+	await record.breeze.cancel();
+	await record.ioChain;
+	if (record.writer.bytesWritten > 0) {
+		const output = await record.writer.finalize(record.sampleRate);
+		record.wavPath = output.wavPath;
+		record.audioSeconds = output.audioSeconds;
+	} else {
+		await record.writer.discard();
+	}
+	if (record.playback) await record.playback.end();
+	record.state = "cancelled";
+	record.playbackNote = "Session cancelled; already received audio was retained.";
+	touch(record);
+	return snapshot(record);
+}
+
+export function getSpeechSession(id: string): SessionSnapshot {
+	return snapshot(requireSession(id));
+}
+
+export function listSpeechSessions(): SessionSnapshot[] {
+	return [...sessions.values()].sort((a, b) => b.createdAt - a.createdAt).slice(0, 12).map(snapshot);
+}
+
+export async function shutdownSpeechSessions(): Promise<void> {
+	const active = [...sessions.values()].filter((record) => isActive(record.state));
+	await Promise.all(active.map(async (record) => {
+		clearTimeout(record.idleTimer);
+		await record.breeze.cancel().catch(() => record.breeze.close());
+		await record.ioChain.catch(() => {});
+		await record.playback?.abort().catch(() => {});
+		await record.writer.discard().catch(() => {});
+		record.state = "cancelled";
+		record.playbackNote = "MCP server shut down; incomplete audio discarded.";
+	}));
+}
+
+function acceptAudio(record: ManagedSession, chunk: Buffer): void {
+	if (record.state === "cancelled" || record.state === "error" || record.state === "done") return;
+	record.bytesReceived += chunk.length;
+	touch(record);
+	record.breeze.pauseIncoming();
+	record.ioChain = record.ioChain.then(async () => {
+		await record.writer.append(chunk);
+		if (record.play && record.playbackMode === "stream") {
+			record.playback ??= await openStreamingPlayback(record.sampleRate);
+			if (record.playback.available) await record.playback.write(chunk);
+		}
+	}).then(() => {
+		record.breeze.resumeIncoming();
+	}).catch((error: unknown) => {
+		void failSession(record, error instanceof Error ? error : new Error(String(error)));
+	});
+}
+
+async function failSession(record: ManagedSession, error: Error): Promise<void> {
+	if (record.state === "error" || record.state === "done" || record.state === "cancelled") return;
+	record.state = "error";
+	record.error = error.message.slice(0, 500);
+	clearTimeout(record.idleTimer);
+	record.breeze.resumeIncoming();
+	await record.breeze.cancel().catch(() => record.breeze.close());
+	await record.playback?.abort().catch(() => {});
+	await record.writer.discard().catch(() => {});
+	touch(record);
+}
+
+function enqueueCommand(record: ManagedSession, command: () => Promise<void>): Promise<void> {
+	record.commandChain = record.commandChain.then(command);
+	return record.commandChain;
+}
+
+function requireSession(id: string): ManagedSession {
+	const record = sessions.get(id);
+	if (!record) throw new Error(`Unknown speech session ${id}`);
+	return record;
+}
+
+function snapshot(record: ManagedSession): SessionSnapshot {
+	return {
+		id: record.id, state: record.state,
+		createdAt: new Date(record.createdAt).toISOString(), updatedAt: new Date(record.updatedAt).toISOString(),
+		...(record.voiceId ? { voiceId: record.voiceId } : {}),
+		play: record.play, playbackMode: record.playbackMode,
+		textChars: record.textChars, bytesReceived: record.bytesReceived,
+		...(record.audioSeconds !== undefined ? { audioSeconds: record.audioSeconds } : {}),
+		...(record.speaking ? { speaking: record.speaking.slice(0, 300) } : {}),
+		queued: record.queued,
+		...(record.wavPath ? { wavPath: record.wavPath } : {}),
+		...(record.playbackNote ? { playbackNote: record.playbackNote } : {}),
+		...(record.error ? { error: record.error } : {}),
+	};
+}
+
+function touch(record: ManagedSession): void {
+	record.updatedAt = Date.now();
+	if (!isActive(record.state)) {
+		clearTimeout(record.idleTimer);
+		pruneHistory();
+		return;
+	}
+	clearTimeout(record.idleTimer);
+	record.idleTimer = setTimeout(() => {
+		void cancelSpeechSession(record.id).catch((error) => failSession(record, error instanceof Error ? error : new Error(String(error))));
+	}, IDLE_MS);
+	record.idleTimer.unref();
+}
+
+function pruneHistory(): void {
+	const terminal = [...sessions.values()].filter((record) => !isActive(record.state)).sort((a, b) => a.updatedAt - b.updatedAt);
+	while (sessions.size >= MAX_RETAINED && terminal.length) {
+		const oldest = terminal.shift();
+		if (oldest) sessions.delete(oldest.id);
+	}
+}
+
+function isActive(state: SessionState | ManagedSessionState): boolean {
+	return state === "connecting" || state === "ready" || state === "generating" || state === "ending";
+}
+
+function envInt(name: string, fallback: number, min: number, max: number): number {
+	const parsed = Number(process.env[name]);
+	return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
+}
