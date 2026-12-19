@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Phase 4: remove broken CLI `--background`/`--jobs`, validate numeric args fail-fast, fix literal `\n` in help; update docs.
+Phase 5: cap `splitIntoChunks` output (hard-split oversized sentences) + direct unit tests for `split.ts`/`textClean.ts`.
 
 ## Current Phase
 
-Phase 4 — CLI cleanup (drop broken job flags)
+Phase 5 — Text pipeline cap + unit tests
 
 ## Phases
 
@@ -44,17 +44,17 @@ Phase 4 — CLI cleanup (drop broken job flags)
 
 ### Phase 4: CLI Cleanup
 
-- [ ] `src/cli.ts`: remove `--background` and `--jobs` (parse cases, help text, header comment, `main()` branches, `ParsedArgs`); unknown flags already throw — after removal they surface as `unknown argument`
-- [ ] `src/cli.ts`: numeric options reject missing/non-numeric values (`Number("") === 0` must not pass as cfgScale 0); `--voice`/`--instruction` missing values error instead of silently becoming undefined; fix the literal `\\n` printed before `directiveNote`
-- [ ] Docs references: `README.md` (`--jobs` example in the shell section) and `skill/SKILL.md:32` (`cli.js --jobs` guidance) updated to point at the MCP `speechJobs` tool/server-process jobs
-- [ ] Tests: extend the CLI scenarios in `test/save-output.test.ts` — `--background`/`--jobs` now rejected as unknown, `--cfg-scale` without a value rejected, normal flag paths unchanged
-- **Status:** in_progress
+- [x] `src/cli.ts`: remove `--background` and `--jobs` (parse cases, help text, header comment, `main()` branches, `ParsedArgs`); unknown flags already throw — after removal they surface as `unknown argument`
+- [x] `src/cli.ts`: numeric options reject missing/non-numeric values (`Number("") === 0` must not pass as cfgScale 0); `--voice`/`--instruction` missing values error instead of silently becoming undefined; fix the literal `\\n` printed before `directiveNote`
+- [x] Docs references: `README.md` (`--jobs` example in the shell section) and `skill/SKILL.md:32` (`cli.js --jobs` guidance) updated to point at the MCP `speechJobs` tool/server-process jobs
+- [x] Tests: extend the CLI scenarios in `test/save-output.test.ts` — `--background`/`--jobs` now rejected as unknown, `--cfg-scale` without a value rejected, normal flag paths unchanged
+- **Status:** complete
 
 ### Phase 5: Text Pipeline Cap
 
 - [ ] `src/split.ts`: hard-split sentences longer than `maxChars` at word boundaries so no emitted chunk exceeds the cap (except a single word longer than the cap, emitted whole and documented); preserve paragraph/bullet/abbreviation semantics
 - [ ] New unit suite `test/split-textclean.test.ts`: abbreviations/decimals/initialisms, CJK terminators, bullet/numbered lines, paragraph forcing, long-sentence hard split, single giant word; `cleanForSpeech` fences/links/entities/emphasis cases locked in (incl. the mid-word `*emphasis*` behavior on number-like text)
-- **Status:** pending
+- **Status:** in_progress
 
 ### Phase 6: speakScript Cast-Voice Cache
 

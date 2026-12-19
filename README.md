@@ -216,10 +216,9 @@ without an MCP host:
 
 ```
 npx tsx src/cli.ts --text "Hi." --instruction "Calm and clear."
-node dist/src/cli.js --jobs
 ```
 
-`breeze-speak` keeps the batch default (saving on unless `BREEZE_TTS_SAVE_OUTPUT` is falsy): `--no-save-output` plays without writing any files; `--save-output` forces saving for one run even when `BREEZE_TTS_SAVE_OUTPUT=0` globally.
+`breeze-speak` keeps the batch default (saving on unless `BREEZE_TTS_SAVE_OUTPUT` is falsy): `--no-save-output` plays without writing any files; `--save-output` forces saving for one run even when `BREEZE_TTS_SAVE_OUTPUT=0` globally. CLI runs are foreground-only; background jobs live in the MCP server process and are polled with its `speechJobs` tool.
 
 The `skill/` folder is an [Agent Skills](https://agentskills.io)-style bundle
 (`speak`) that documents when and how to use the voices — symlink it so it

@@ -190,6 +190,24 @@ try {
 			true,
 			"--save-output run must write the WAV",
 		);
+
+		// Removed job flags and strict value validation: usage errors must
+		// fail loudly instead of silently misparsing.
+		const expectCliError = async (args: string[], needle: RegExp) => {
+			await assert.rejects(runCli(args), (error: unknown) => {
+				const message = String((error as { stderr?: string }).stderr ?? error);
+				assert.match(message, needle, `CLI ${args.join(" ")} must fail with ${needle}, got: ${message}`);
+				return true;
+			});
+		};
+		await expectCliError(["--background", "--text", "Hello."], /unknown argument: --background/);
+		await expectCliError(["--jobs"], /unknown argument: --jobs/);
+		await expectCliError(["--text", "Hello.", "--cfg-scale"], /--cfg-scale expects a value/);
+		await expectCliError(["--text", "Hello.", "--cfg-scale", "--no-play"], /--cfg-scale expects a value/);
+		await expectCliError(["--text", "Hello.", "--cfg-scale", "abc"], /cfgScale expects a number/);
+		await expectCliError(["--text", "Hello.", "--cfg-scale", ""], /cfgScale expects a number/);
+		await expectCliError(["--text", "Hello.", "--voice"], /--voice expects a value/);
+		await expectCliError(["--text", "Hello.", "--instruction"], /--instruction expects a value/);
 	}
 
 	console.log("SAVE_OUTPUT_OK");

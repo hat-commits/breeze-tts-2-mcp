@@ -53,6 +53,16 @@ Use this file as the chronological record of work performed, files changed, vali
 **Tests:**
 - `test/server-tools.test.ts` (new): spawns the real server over stdio against a controllable fake engine; asserts `isError === true` + message on every error path (incl. speakScript fail-fast unknown-cast catch) and no `isError` on success paths for all 11 tools. `SERVER_TOOLS_OK`; `MCP_SPEECH_SESSION_E2E_OK` re-verified.
 
+
+## Phase 4 session (2026-12-19): CLI cleanup (drop broken job flags) — complete
+
+**Code changes:**
+- `src/cli.ts` rewritten: `--background`/`--jobs` removed (parse cases, help, header comment, `main()` branches, `ParsedArgs`, unused `submitSpeech`/`describeSpeechJobs` imports); they now surface as `unknown argument`. Added `valueAfter()` — every value flag (`--text`, `--instruction`, `--voice`, numerics) requires a following non-flag token; `setNumber` rejects empty/whitespace (`Number("") === 0` no longer passes as cfgScale 0) and non-finite values. Fixed literal `\\n` printed before `directiveNote` → real newline.
+- `README.md`: dropped `cli.js --jobs` example; noted CLI is foreground-only and `speechJobs` is the MCP polling path. `skill/SKILL.md`: usage synopsis + progress guidance updated the same way.
+
+**Tests:**
+- `test/save-output.test.ts` CLI section extended: `--background`/`--jobs` rejected as unknown; `--cfg-scale` missing/flag-followed/empty/non-numeric rejected; `--voice`/`--instruction` missing values rejected; existing flag paths unchanged. `SAVE_OUTPUT_OK`.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -62,11 +72,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 3 complete; starting Phase 4 (CLI cleanup) |
+| Where am I? | Phase 4 complete; starting Phase 5 (text pipeline cap) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Phases 1–3 done: decisions confirmed, async chains hardened, isError contract complete |
+| What have I done? | Phases 1–4 done: decisions, chain hardening, isError, CLI cleanup |
 
 ---
 
