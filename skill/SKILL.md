@@ -116,7 +116,9 @@ background jobs — poll speechJobs for those.
 
 ## Script files and retakes
 
-Generated files land in `<workDir>/<YYYY-MM-DD>/` (unless saving is off:
+Generated files land in `<workDir>/<YYYY-MM-DD>/` (batch tools save on by default; streaming sessions save off by default unless
+`saveOutput: true` is passed or `BREEZE_TTS_SAVE_OUTPUT` is set truthy. Saving
+is also off when:
 `BREEZE_TTS_SAVE_OUTPUT=0` globally, `saveOutput: false` per call, or
 `breeze-speak --no-save-output` — then nothing is written, playback comes
 from memory/live streaming, and results carry no file path) — speak clips

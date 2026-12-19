@@ -421,7 +421,7 @@ export interface SpeechRequest {
 	seed?: number;
 	play?: boolean;
 	background?: boolean;
-	/** Save output files for this call. Undefined inherits BREEZE_TTS_SAVE_OUTPUT. */
+	/** Save output files for this call. Undefined uses the batch default (save on unless BREEZE_TTS_SAVE_OUTPUT is set falsy). */
 	saveOutput?: boolean;
 }
 
@@ -486,7 +486,7 @@ function submitSpeechJob(request: SpeechRequest): SpeechJob {
 			pauseMs,
 		},
 		play: request.play ?? true,
-		saveOutput: resolveSaveOutput(request.saveOutput),
+		saveOutput: resolveSaveOutput(request.saveOutput, "batch"),
 		background: request.background ?? false,
 		createdAt: Date.now(),
 		status: "queued",
@@ -518,7 +518,7 @@ function submitSpeechJob(request: SpeechRequest): SpeechJob {
 		pauseMs: number;
 	};
 	play?: boolean;
-	/** Save output files for this call. Undefined inherits BREEZE_TTS_SAVE_OUTPUT. */
+	/** Save output files for this call. Undefined uses the batch default (save on unless BREEZE_TTS_SAVE_OUTPUT is set falsy). */
 	saveOutput?: boolean;
 	/** per-piece voice labels for filenames and the manifest */
 	pieceLabels?: string[];
@@ -543,7 +543,7 @@ function submitPiecesJob(submission: PiecesSubmission): SpeechJob {
 			: {}),
 		params: submission.params,
 		play: submission.play ?? true,
-		saveOutput: resolveSaveOutput(submission.saveOutput),
+		saveOutput: resolveSaveOutput(submission.saveOutput, "batch"),
 		...(submission.pieceLabels ? { pieceLabels: submission.pieceLabels } : {}),
 		...(submission.transcript !== undefined ? { transcript: submission.transcript } : {}),
 		...(submission.savePieces !== undefined ? { savePieces: submission.savePieces } : {}),

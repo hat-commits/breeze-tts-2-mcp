@@ -69,7 +69,7 @@ try {
 	for (const name of ["startSpeechSession", "sendSpeechText", "updateSpeechSession", "endSpeechSession", "cancelSpeechSession", "speechSessionStatus"]) {
 		assert.ok(tools.has(name), `missing ${name} MCP tool`);
 	}
-	const start = text(await client.callTool({ name: "startSpeechSession", arguments: { voiceId: "e2e-voice", play: false } }));
+	const start = text(await client.callTool({ name: "startSpeechSession", arguments: { voiceId: "e2e-voice", play: false, saveOutput: true } }));
 	const sessionId = /Speech session ([a-f0-9-]{36})/.exec(start)?.[1];
 	assert.ok(sessionId, `no session id in: ${start}`);
 	await client.callTool({ name: "sendSpeechText", arguments: { sessionId, text: "A sentence arrives." } });
@@ -82,7 +82,7 @@ try {
 	assert.match(status, /"state": "done"/);
 
 	const example = await execFileAsync(process.execPath, [
-		"--import", "tsx", "examples/streaming-client.ts", "--text", "Example client invocation.", "--no-play",
+		"--import", "tsx", "examples/streaming-client.ts", "--text", "Example client invocation.", "--no-play", "--save-output",
 	], {
 		cwd: root,
 		env: {
@@ -94,6 +94,24 @@ try {
 		},
 	});
 	assert.match(example.stdout, /Saved: .+audio\.wav/);
+
+	// Without --save-output the example client now runs save-off by default:
+	// streamed playback still happens, but no WAV is kept on the server.
+	const exampleDefault = await execFileAsync(process.execPath, [
+		"--import", "tsx", "examples/streaming-client.ts", "--text", "Example client, default saving.", "--no-play",
+	], {
+		cwd: root,
+		env: {
+			...process.env,
+			BREEZE_TTS_SAVE_OUTPUT: "",
+			BREEZE_TTS_WS_URL: `ws://127.0.0.1:${address.port}`,
+			BREEZE_TTS_URL: `http://127.0.0.1:${fakeHttpAddress.port}`,
+			BREEZE_TTS_WORK_DIR: workDir,
+			BREEZE_TTS_PLAYER: "/bin/true",
+		},
+	});
+	assert.match(exampleDefault.stdout, /Not saved \(saveOutput is off\)\./);
+	assert.doesNotMatch(exampleDefault.stdout, /Saved: .+audio\.wav/);
 	console.log("MCP_SPEECH_SESSION_E2E_OK");
 } finally {
 	await client.close();

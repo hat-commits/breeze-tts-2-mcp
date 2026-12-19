@@ -48,7 +48,7 @@ function dayKey(date = new Date()): string {
 try {
 	const sessions = await import("../src/speechSessions.ts");
 	const speech = await import("../src/speech.ts");
-	const started = await sessions.startSpeechSession({ voiceId: "test-voice", play: true, playbackMode: "stream" });
+	const started = await sessions.startSpeechSession({ voiceId: "test-voice", play: true, playbackMode: "stream", saveOutput: true });
 	assert.equal(started.state, "generating");
 	assert.equal(started.saveOutput, true);
 	await sessions.sendSpeechText(started.id, "First sentence.");
@@ -79,6 +79,17 @@ try {
 		/playbackMode 'after' requires a saved WAV file/,
 	);
 
+	// Streaming sessions now save off by default, so playbackMode "after"
+	// without an explicit saveOutput: true is rejected the same way.
+	await assert.rejects(
+		sessions.startSpeechSession({
+			voiceId: "test-voice",
+			play: true,
+			playbackMode: "after",
+		}),
+		/playbackMode 'after' requires a saved WAV file/,
+	);
+
 	// Save-off streaming session: streamed playback still works, nothing is
 	// written to the work dir, and the snapshot reports no path.
 	const unsaved = await sessions.startSpeechSession({
@@ -100,6 +111,20 @@ try {
 		false,
 	);
 
+	// Default-omitted session: streaming sessions save off by default now,
+	// so no file is written and the snapshot reports saveOutput=false.
+	const defaulted = await sessions.startSpeechSession({ voiceId: "test-voice", play: true, playbackMode: "stream" });
+	assert.equal(defaulted.saveOutput, false);
+	assert.equal(defaulted.ephemeralAfterPlayback, false);
+	await sessions.sendSpeechText(defaulted.id, "Default off.");
+	const defaultedFinished = await sessions.endSpeechSession(defaulted.id);
+	assert.equal(defaultedFinished.state, "done");
+	assert.equal(defaultedFinished.wavPath, undefined);
+	assert.equal(
+		await fs.stat(path.join(root, dayKey(), `stream-${defaulted.id}`)).then(() => true, () => false),
+		false,
+	);
+
 	// Env default: BREEZE_TTS_SAVE_OUTPUT=0 makes a session save-off unless
 	// the per-call option says otherwise.
 	process.env.BREEZE_TTS_SAVE_OUTPUT = "0";
@@ -114,6 +139,12 @@ try {
 	});
 	assert.equal(envOffOverride.saveOutput, true);
 	await sessions.endSpeechSession(envOffOverride.id);
+
+	// A recognized truthy env value forces streaming saving on by default.
+	process.env.BREEZE_TTS_SAVE_OUTPUT = "1";
+	const envOn = await sessions.startSpeechSession({ voiceId: "test-voice", play: false, playbackMode: "stream" });
+	assert.equal(envOn.saveOutput, true);
+	await sessions.endSpeechSession(envOn.id);
 	delete process.env.BREEZE_TTS_SAVE_OUTPUT;
 
 	// Ephemeral bypass: after-playback uses a temp file that is printed to

@@ -93,7 +93,7 @@ export interface SessionSnapshot {
 export interface StartSessionOptions extends BreezeSessionOptions {
 	play?: boolean;
 	playbackMode?: PlaybackMode;
-	/** Persist the session WAV. Undefined inherits BREEZE_TTS_SAVE_OUTPUT. */
+	/** Persist the session WAV. Streaming sessions save off by default unless BREEZE_TTS_SAVE_OUTPUT is set truthy. */
 	saveOutput?: boolean;
 	/**
 	 * Allow playbackMode "after" while saveOutput is off: audio is written to
@@ -111,14 +111,15 @@ export async function startSpeechSession(options: StartSessionOptions = {}): Pro
 	pruneHistory();
 	const active = [...sessions.values()].filter((session) => isActive(session.state)).length;
 	if (active + pendingStarts >= MAX_ACTIVE) throw new Error(`At most ${MAX_ACTIVE} speech sessions may be active at once`);
-	const saveOutput = resolveSaveOutput(options.saveOutput);
+	const saveOutput = resolveSaveOutput(options.saveOutput, "streaming");
 	const playbackMode = options.playbackMode ?? "stream";
 	const ephemeralBypass = options.ephemeralAfterPlayback === true || ephemeralAfterPlaybackAllowed;
 	const ephemeral = !saveOutput && playbackMode === "after" && ephemeralBypass;
 	if (!saveOutput && playbackMode === "after" && !ephemeral) {
 		throw new Error(
-			"playbackMode 'after' requires a saved WAV file, but saving is disabled for this session " +
-			"(BREEZE_TTS_SAVE_OUTPUT=0 / saveOutput=false). Use playbackMode 'stream', enable saving, or " +
+			"playbackMode 'after' requires a saved WAV file, but saving is off for this session " +
+			"(streaming sessions save off by default; resolved saveOutput=false). Use playbackMode 'stream', " +
+			"pass saveOutput: true (or set BREEZE_TTS_SAVE_OUTPUT=1), or " +
 			"bypass with ephemeralAfterPlayback (streaming client: --ephemeral-after-playback; server: " +
 			"launch with --ephemeral-after-playback) to play from a temporary file deleted after playback.",
 		);
