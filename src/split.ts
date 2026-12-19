@@ -97,12 +97,52 @@ function splitIntoSentences(text: string): Sentence[] {
 }
 
 /**
+ * Split one over-long sentence at word boundaries so every part fits
+ * `maxChars`. A single word longer than the cap is emitted whole — it
+ * cannot be split at a boundary that does not exist.
+ */
+function hardSplit(text: string, maxChars: number): string[] {
+	const parts: string[] = [];
+	let rest = text;
+	while (rest.length > maxChars) {
+		let cut = rest.lastIndexOf(" ", maxChars);
+		if (cut <= 0) {
+			const nextSpace = rest.indexOf(" ", maxChars);
+			if (nextSpace === -1) {
+				parts.push(rest);
+				rest = "";
+				break;
+			}
+			cut = nextSpace; // one word longer than the cap: emit it whole
+		}
+		parts.push(rest.slice(0, cut));
+		rest = rest.slice(cut + 1);
+	}
+	if (rest) parts.push(rest);
+	return parts;
+}
+
+/**
  * Split text on good sentence boundaries into pieces of at most `maxChars`,
- * forcing a new piece at paragraph breaks.
+ * forcing a new piece at paragraph breaks. Sentences longer than the cap
+ * are hard-split at word boundaries (see hardSplit).
  */
 export function splitIntoChunks(text: string, maxChars: number): string[] {
 	const chunks: string[] = [];
+	const sentences: Sentence[] = [];
 	for (const sentence of splitIntoSentences(text)) {
+		if (sentence.text.length <= maxChars) {
+			sentences.push(sentence);
+		} else {
+			hardSplit(sentence.text, maxChars).forEach((part, index) => {
+				sentences.push({
+					text: part,
+					paragraphStart: index === 0 && sentence.paragraphStart,
+				});
+			});
+		}
+	}
+	for (const sentence of sentences) {
 		const current = chunks[chunks.length - 1];
 		const separator = sentence.paragraphStart ? "\n\n" : " ";
 		if (

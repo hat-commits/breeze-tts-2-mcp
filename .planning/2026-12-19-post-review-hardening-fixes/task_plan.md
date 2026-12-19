@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Phase 5: cap `splitIntoChunks` output (hard-split oversized sentences) + direct unit tests for `split.ts`/`textClean.ts`.
+Phase 6: process-lifetime cast-voice cache in `speakScript` (keyed by name+description, validated against fresh library, invalidated on `deleteVoice`).
 
 ## Current Phase
 
-Phase 5 — Text pipeline cap + unit tests
+Phase 6 — speakScript cast-voice cache
 
 ## Phases
 
@@ -52,15 +52,15 @@ Phase 5 — Text pipeline cap + unit tests
 
 ### Phase 5: Text Pipeline Cap
 
-- [ ] `src/split.ts`: hard-split sentences longer than `maxChars` at word boundaries so no emitted chunk exceeds the cap (except a single word longer than the cap, emitted whole and documented); preserve paragraph/bullet/abbreviation semantics
-- [ ] New unit suite `test/split-textclean.test.ts`: abbreviations/decimals/initialisms, CJK terminators, bullet/numbered lines, paragraph forcing, long-sentence hard split, single giant word; `cleanForSpeech` fences/links/entities/emphasis cases locked in (incl. the mid-word `*emphasis*` behavior on number-like text)
-- **Status:** in_progress
+- [x] `src/split.ts`: hard-split sentences longer than `maxChars` at word boundaries so no emitted chunk exceeds the cap (except a single word longer than the cap, emitted whole and documented); preserve paragraph/bullet/abbreviation semantics
+- [x] New unit suite `test/split-textclean.test.ts`: abbreviations/decimals/initialisms, CJK terminators, bullet/numbered lines, paragraph forcing, long-sentence hard split, single giant word; `cleanForSpeech` fences/links/entities/emphasis cases locked in (incl. the mid-word `*emphasis*` behavior on number-like text)
+- **Status:** complete
 
 ### Phase 6: speakScript Cast-Voice Cache
 
 - [ ] `src/server.ts`: module-level cast cache (name + description -> engine voice id) reused only when the id is still present in the freshly listed library; `deleteVoice` invalidates entries pointing at the deleted id; cast report notes cache reuse; repeat/background scripts no longer re-pay design generations inline
 - [ ] Test: fake HTTP engine counting design generations across two sequential `speakScript` calls with the same missing cast member — second call designs zero new voices (extend the `test/e2e-speech-sessions.ts` fake HTTP server with speech + register endpoints)
-- **Status:** pending
+- **Status:** in_progress
 
 ### Phase 7: Fail-Fast Server Args & Env Normalization
 

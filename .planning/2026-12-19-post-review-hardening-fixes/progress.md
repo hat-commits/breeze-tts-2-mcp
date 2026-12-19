@@ -63,6 +63,16 @@ Use this file as the chronological record of work performed, files changed, vali
 **Tests:**
 - `test/save-output.test.ts` CLI section extended: `--background`/`--jobs` rejected as unknown; `--cfg-scale` missing/flag-followed/empty/non-numeric rejected; `--voice`/`--instruction` missing values rejected; existing flag paths unchanged. `SAVE_OUTPUT_OK`.
 
+
+## Phase 5 session (2026-12-19): text pipeline cap + unit tests — complete
+
+**Code changes:**
+- `src/split.ts`: `hardSplit()` — sentences longer than `maxChars` are split at word boundaries (last space within cap; a single word longer than the cap is emitted whole, documented); expanded sentences flow through the existing greedy packing with paragraph semantics preserved. No emitted chunk exceeds the cap except a lone over-cap word.
+- `src/textClean.ts`: footnote-definition lines are now dropped in a pre-pass before `[^n]` refs are stripped (ordering bug: definitions previously leaked as ": note text" into speech).
+
+**Tests:**
+- `test/split-textclean.test.ts` (new): abbreviations/decimals/initialisms, CJK terminators, paren-tag protection, paragraph forcing, bullet/numbered segmentation, hard split (cap + rejoin identity), giant-word exception, and `cleanForSpeech` fences/links/images/entities/emphasis incl. the mid-word `2*3*4 → 234` lock-in and snake_case survival. `SPLIT_TEXTCLEAN_OK`; `SAVE_OUTPUT_OK`, `SERVER_TOOLS_OK`, `SPEECH_SESSIONS_OK` re-verified.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -72,11 +82,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 4 complete; starting Phase 5 (text pipeline cap) |
+| Where am I? | Phase 5 complete; starting Phase 6 (cast cache) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Phases 1–4 done: decisions, chain hardening, isError, CLI cleanup |
+| What have I done? | Phases 1–5 done: decisions through text pipeline cap |
 
 ---
 
