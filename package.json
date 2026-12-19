@@ -10,25 +10,36 @@
 	},
 	"files": [
 		"dist",
-		"skill"
+		"skill",
+		"examples"
 	],
 	"scripts": {
 		"build": "tsc -p tsconfig.json",
 		"dev": "tsx src/server.ts",
 		"test:e2e": "tsx test/e2e.ts",
+		"example:streaming": "tsx examples/streaming-client.ts",
 		"bundle": "esbuild src/server.ts --bundle --platform=node --format=esm --outfile=dist/src/server.bundle.mjs --log-level=warning && esbuild src/cli.ts --bundle --platform=node --format=esm --outfile=dist/src/cli.bundle.mjs --log-level=warning"
 	},
 	"dependencies": {
 		"@modelcontextprotocol/sdk": "^1.20.0",
+		"ws": "^8.23.4",
 		"zod": "^4.1.13"
 	},
 	"devDependencies": {
 		"@types/node": "^24.10.1",
+		"@types/ws": "^8.18.2",
+		"esbuild": "^0.27.0",
 		"tsx": "^4.21.0",
-		"typescript": "^5.9.3",
-		"esbuild": "^0.27.0"
+		"typescript": "^5.9.3"
 	},
 	"engines": {
 		"node": ">=20"
+	},
+	"overrides": {
+		"@hono/node-server": "2.1.6",
+		"body-parser": "2.4.0",
+		"cross-spawn": "7.1.1",
+		"fast-uri": "3.1.9",
+		"hono": "4.13.16"
 	}
 }

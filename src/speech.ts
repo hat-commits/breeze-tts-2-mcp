@@ -21,6 +21,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import type { Writable } from "node:stream";
 
 import { type SpeechPiece } from "./breezeClient.ts";
 import { generateSpeech } from "./breezeClient.ts";
@@ -205,6 +206,119 @@ export async function playWavFile(wavPath: string): Promise<string> {
 	const { message, lifecycle } = await queueWavFile(wavPath);
 	void lifecycle.catch(() => {});
 	return message;
+}
+
+export interface StreamingPlaybackSink {
+	available: boolean;
+	playerName?: string;
+	write(pcm: Buffer): Promise<void>;
+	end(): Promise<void>;
+	abort(): Promise<void>;
+}
+
+/**
+ * Open a raw-PCM player as an entry in the same in-process FIFO and machine-wide
+ * lock used by WAV playback. The lock stays held until end()/abort().
+ */
+export async function openStreamingPlayback(sampleRate: number): Promise<StreamingPlaybackSink> {
+	const player = await findPlayer();
+	if (!player) {
+		return {
+			available: false,
+			write: async () => {},
+			end: async () => {},
+			abort: async () => {},
+		};
+	}
+	const args = rawPlayerArgs(player, sampleRate);
+	if (!args) {
+		return {
+			available: false,
+			playerName: path.basename(player),
+			write: async () => {},
+			end: async () => {},
+			abort: async () => {},
+		};
+	}
+
+	let child: ReturnType<typeof spawn> | undefined;
+	const inputRef: { writable?: Writable } = {};
+	let settled = false;
+	let resolveReady!: () => void;
+	let rejectReady!: (error: Error) => void;
+	let resolveFinished!: () => void;
+	let rejectFinished!: (error: Error) => void;
+	const ready = new Promise<void>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
+	const finished = new Promise<void>((resolve, reject) => { resolveFinished = resolve; rejectFinished = reject; });
+	// Attach a handler immediately so a playback failure cannot become an
+	// unhandled rejection while generation is still running.
+	void finished.catch(() => {});
+	const lifecycle = playbackQueue.catch(() => {}).then(async () => {
+		const { server: lock, waitedMs } = await acquirePlaybackLock();
+		try {
+			if (waitedMs > HANDOFF_CONTENTION_MS) await new Promise((r) => setTimeout(r, HANDOFF_GAP_MS));
+			child = spawn(player, args, { stdio: ["pipe", "ignore", "ignore"] });
+			const stream = child.stdin;
+			if (!stream) throw new Error("Audio player has no PCM input stream");
+			inputRef.writable = stream;
+			child.once("error", (error) => {
+				if (!settled) { settled = true; rejectReady(error); }
+				rejectFinished(error);
+			});
+			child.once("exit", (code) => {
+				if (!settled) {
+					settled = true;
+					const error = new Error(`${path.basename(player)} exited before PCM playback started (code ${code})`);
+					rejectReady(error);
+					rejectFinished(error);
+				} else if (code === 0) resolveFinished();
+				else rejectFinished(new Error(`${path.basename(player)} exited with code ${code}`));
+			});
+			stream.once("error", (error) => rejectFinished(error));
+			settled = true;
+			resolveReady();
+			await finished;
+		} catch (error) {
+			if (!settled) { settled = true; rejectReady(error instanceof Error ? error : new Error(String(error))); }
+			throw error;
+		} finally {
+			lock.close();
+		}
+	});
+	playbackQueue = lifecycle.catch((error) => log("streaming playback failed:", error));
+	await ready;
+
+	const current = child;
+	const currentInput = inputRef.writable;
+	if (!current || !currentInput) throw new Error("Audio player failed to start");
+	return {
+		available: true,
+		playerName: path.basename(player),
+		write: async (pcm) => {
+			if (current.exitCode !== null || current.killed) throw new Error("Audio player is no longer accepting PCM");
+			if (!currentInput.write(pcm)) await new Promise<void>((resolve, reject) => {
+				currentInput.once("drain", resolve);
+				currentInput.once("error", reject);
+			});
+		},
+		end: async () => {
+			if (!currentInput.destroyed) currentInput.end();
+			await finished;
+		},
+		abort: async () => {
+			if (current.exitCode === null) current.kill("SIGTERM");
+			await finished.catch(() => {});
+		},
+	};
+}
+
+function rawPlayerArgs(player: string, sampleRate: number): string[] | undefined {
+	const name = path.basename(player).toLowerCase();
+	if (name.startsWith("ffplay")) return ["-nodisp", "-autoexit", "-loglevel", "quiet", "-f", "s16le", "-ar", String(sampleRate), "-ac", "1", "-i", "pipe:0"];
+	if (name.startsWith("mpv")) return ["--no-video", "--really-quiet", "--demuxer=rawaudio", "--demuxer-rawaudio-format=s16le", `--demuxer-rawaudio-rate=${sampleRate}`, "--demuxer-rawaudio-channels=1", "-"];
+	if (name.startsWith("paplay")) return ["--raw", "--format=s16le", `--rate=${sampleRate}`, "--channels=1"];
+	if (name.startsWith("aplay")) return ["-t", "raw", "-f", "S16_LE", "-r", String(sampleRate), "-c", "1"];
+	return undefined;
 }
 
 /** Test/audit hook: resolves when every queued playback has finished. */
