@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { StreamingWavWriter } from "../src/streamingWav.ts";
+import { DiscardWavWriter, StreamingWavWriter } from "../src/streamingWav.ts";
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "breeze-stream-wav-"));
 const fixedNow = new Date(2026, 11, 18, 12, 0, 0);
@@ -30,6 +30,31 @@ try {
 	await odd.append(Buffer.from([7]));
 	await assert.rejects(odd.finalize(), /incomplete 16-bit sample/);
 	await odd.discard();
+
+	// Discard sink (saveOutput off): same limits and sample rules, no file.
+	const discard = new DiscardWavWriter(32);
+	await discard.append(Buffer.from([1])); // Odd carries work like the file writer.
+	await discard.append(Buffer.from([0, 2, 0]));
+	assert.equal(discard.bytesWritten, 4);
+	const discardResult = await discard.finalize();
+	assert.equal(discardResult.wavPath, undefined);
+	assert.equal(discardResult.bytes, 4);
+	assert.equal(discardResult.audioSeconds, 4 / 2 / 24_000);
+	await assert.rejects(discard.append(Buffer.from([0, 0])), /already finalized/);
+	assert.equal(
+		await fs.stat(path.join(root, "2026-12-18", "stream-discard")).then(() => true, () => false),
+		false,
+	);
+
+	const discardLimited = new DiscardWavWriter(2);
+	await assert.rejects(discardLimited.append(Buffer.from([1, 0, 2, 0])), /session limit/);
+	await discardLimited.discard();
+
+	const discardOdd = new DiscardWavWriter(32);
+	await discardOdd.append(Buffer.from([7]));
+	await assert.rejects(discardOdd.finalize(), /incomplete 16-bit sample/);
+	await discardOdd.discard();
+
 	console.log("STREAMING_WAV_OK");
 } finally {
 	await fs.rm(root, { recursive: true, force: true });

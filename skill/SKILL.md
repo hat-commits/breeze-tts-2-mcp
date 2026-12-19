@@ -116,12 +116,15 @@ background jobs — poll speechJobs for those.
 
 ## Script files and retakes
 
-Generated files land in `<workDir>/<YYYY-MM-DD>/` — speak clips as singles
-plus their transcript; `speakScript` jobs get a subfolder containing the
+Generated files land in `<workDir>/<YYYY-MM-DD>/` (unless saving is off:
+`BREEZE_TTS_SAVE_OUTPUT=0` globally, `saveOutput: false` per call, or
+`breeze-speak --no-save-output` — then nothing is written, playback comes
+from memory/live streaming, and results carry no file path) — speak clips
+as singles plus their transcript; `speakScript` jobs get a subfolder containing the
 joined performance, every piece as its own wav, a `manifest.json` (voice and
 pause gap per piece) and the exact transcript the engine read. Long scripts
 work better split per act or scene — each call is an independent folder you
-can audition and redo. For retakes: the per-piece wavs mean one imperfect
+can audition and redo. A `speakScript` performed with saving off keeps no pieces/manifest/transcript, so it cannot be retaken line-by-line. For retakes: the per-piece wavs mean one imperfect
 line is a single regeneration away, and the manifest's gap values make
 re-joining reproducible (pieces are light RMS level-matched at join time —
 gain-only and capped, so intended dynamics like whispers keep their shape).

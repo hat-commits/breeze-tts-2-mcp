@@ -10,7 +10,7 @@
 </head>
 <body>
 <h1>Breeze TTS streaming</h1>
-<p class="muted">Text is sent incrementally to Breeze. PCM audio is streamed back to this page and played as it arrives. The MCP server also saves a complete WAV artifact.</p>
+<p class="muted">Text is sent incrementally to Breeze. PCM audio is streamed back to this page and played as it arrives. The MCP server also saves a complete WAV artifact unless saving is unchecked below.</p>
 <div id="status" class="status">Disconnected</div>
 <fieldset>
 <legend>Connect and choose a voice</legend>
@@ -20,7 +20,7 @@
 <input id="voice" maxlength="64" placeholder="default">
 <label for="instruction">Delivery instruction or design description</label>
 <input id="instruction" maxlength="2000" placeholder="Warm and clear, at a relaxed pace">
-<div class="row"><label><input id="design" type="checkbox"> Design a new voice from this description</label></div>
+<div class="row"><label><input id="design" type="checkbox"> Design a new voice from this description</label><label><input id="save-output" type="checkbox" checked> Save session WAV on the server</label></div>
 <div class="row"><button id="connect">Connect</button><button id="start" disabled>Start session</button></div>
 </fieldset>
 <fieldset>
@@ -104,7 +104,7 @@
       if (message.type === 'done' || message.type === 'cancelled') {
         terminal = true; setReady(false); $('start').disabled = !authorized; $('connect').disabled = false;
         setStatus(`Session ${message.type} · ${(message.duration || 0).toFixed(2)} seconds · ${message.fileAvailable ? 'WAV saved by server' : 'no audio artifact'}`);
-        log(message.type === 'done' ? 'Session finished.' : 'Generation cancelled; received audio is kept.'); return;
+        log(message.type === 'done' ? 'Session finished.' : message.saveOutput === false ? 'Generation cancelled; received audio was discarded (not saved).' : 'Generation cancelled; received audio is kept.'); return;
       }
       if (message.type === 'error') { log(`Error: ${message.message}`); setStatus(`Session error: ${message.message}`); return; }
       log(JSON.stringify(message));
@@ -115,7 +115,7 @@
   };
   $('start').onclick = async () => {
     await ensureAudio();
-    const message = { type: 'start', instruction: $('instruction').value || undefined, voiceId: $('voice').value || undefined, designVoice: $('design').checked };
+    const message = { type: 'start', instruction: $('instruction').value || undefined, voiceId: $('voice').value || undefined, designVoice: $('design').checked, saveOutput: $('save-output').checked };
     sendControl(message); setStatus('Starting Breeze session…');
   };
   $('send').onclick = () => { const text = $('text').value; if (!text.trim()) return; sendControl({ type: 'text', text }); $('text').value = ''; };

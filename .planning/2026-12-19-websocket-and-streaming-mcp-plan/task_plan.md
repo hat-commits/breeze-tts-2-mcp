@@ -12,9 +12,9 @@ Complete (Phase 6 plus Breeze format-label compatibility follow-up)
 ## Phases
 
 ### Phase 1: Requirements & Protocol Discovery
-- [ ] Inspect upstream WebSocket documentation and verify protocol against the supported server version
-- [ ] Establish chunk format, message ordering, end-of-turn, instruction-update, cancel, busy, and disconnect semantics
-- [ ] Identify MCP SDK/client mechanisms for progress and binary/audio delivery; record compatibility constraints
+- [x] Inspect upstream WebSocket documentation and verify protocol against the supported server version
+- [x] Establish chunk format, message ordering, end-of-turn, instruction-update, cancel, busy, and disconnect semantics
+- [x] Identify MCP SDK/client mechanisms for progress and binary/audio delivery; record compatibility constraints
 - [x] Confirm session and artifact lifetime expectations with the user
 - **Status:** complete
 

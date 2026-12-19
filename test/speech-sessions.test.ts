@@ -10,6 +10,7 @@ const previousUrl = process.env.BREEZE_TTS_WS_URL;
 const previousWorkDir = process.env.BREEZE_TTS_WORK_DIR;
 const previousPlayer = process.env.BREEZE_TTS_PLAYER;
 const previousLock = process.env.BREEZE_TTS_PLAYBACK_LOCK;
+const previousSaveOutput = process.env.BREEZE_TTS_SAVE_OUTPUT;
 const capturePath = path.join(root, "played.pcm");
 const fakePlayer = path.join(root, "aplay");
 await fs.writeFile(fakePlayer, '#!/bin/sh\ncat > "$BREEZE_TEST_CAPTURE"\n', { mode: 0o755 });
@@ -18,6 +19,7 @@ process.env.BREEZE_TTS_PLAYER = fakePlayer;
 process.env.BREEZE_TTS_PLAYBACK_LOCK = path.join(root, "playback.sock");
 process.env.BREEZE_TTS_WS_URL = "ws://127.0.0.1:1"; // replaced after allocating the ephemeral port below
 process.env.BREEZE_TTS_WORK_DIR = root;
+delete process.env.BREEZE_TTS_SAVE_OUTPUT;
 const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 await once(wss, "listening");
 const address = wss.address();
@@ -39,10 +41,16 @@ wss.on("connection", (socket) => {
 	});
 });
 
+function dayKey(date = new Date()): string {
+	return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
 try {
 	const sessions = await import("../src/speechSessions.ts");
+	const speech = await import("../src/speech.ts");
 	const started = await sessions.startSpeechSession({ voiceId: "test-voice", play: true, playbackMode: "stream" });
 	assert.equal(started.state, "generating");
+	assert.equal(started.saveOutput, true);
 	await sessions.sendSpeechText(started.id, "First sentence.");
 	await sessions.updateSpeechInstruction(started.id, "Speak softly.");
 	const finished = await sessions.endSpeechSession(started.id, "Last sentence.");
@@ -59,6 +67,106 @@ try {
 	const result = await sessions.cancelSpeechSession(cancelled.id);
 	assert.equal(result.state, "cancelled");
 	assert.equal(result.wavPath, undefined);
+
+	// playbackMode "after" with saving off is rejected at start (no bypass).
+	await assert.rejects(
+		sessions.startSpeechSession({
+			voiceId: "test-voice",
+			play: true,
+			playbackMode: "after",
+			saveOutput: false,
+		}),
+		/playbackMode 'after' requires a saved WAV file/,
+	);
+
+	// Save-off streaming session: streamed playback still works, nothing is
+	// written to the work dir, and the snapshot reports no path.
+	const unsaved = await sessions.startSpeechSession({
+		voiceId: "test-voice",
+		play: true,
+		playbackMode: "stream",
+		saveOutput: false,
+	});
+	assert.equal(unsaved.saveOutput, false);
+	assert.equal(unsaved.ephemeralAfterPlayback, false);
+	await sessions.sendSpeechText(unsaved.id, "Not saved.");
+	const unsavedFinished = await sessions.endSpeechSession(unsaved.id);
+	assert.equal(unsavedFinished.state, "done");
+	assert.equal(unsavedFinished.bytesReceived, 4);
+	assert.equal(unsavedFinished.wavPath, undefined);
+	assert.deepEqual(await fs.readFile(capturePath), Buffer.from([1, 0, 2, 0]));
+	assert.equal(
+		await fs.stat(path.join(root, dayKey(), `stream-${unsaved.id}`)).then(() => true, () => false),
+		false,
+	);
+
+	// Env default: BREEZE_TTS_SAVE_OUTPUT=0 makes a session save-off unless
+	// the per-call option says otherwise.
+	process.env.BREEZE_TTS_SAVE_OUTPUT = "0";
+	const envOff = await sessions.startSpeechSession({ voiceId: "test-voice", play: false, playbackMode: "stream" });
+	assert.equal(envOff.saveOutput, false);
+	await sessions.endSpeechSession(envOff.id);
+	const envOffOverride = await sessions.startSpeechSession({
+		voiceId: "test-voice",
+		play: false,
+		playbackMode: "stream",
+		saveOutput: true,
+	});
+	assert.equal(envOffOverride.saveOutput, true);
+	await sessions.endSpeechSession(envOffOverride.id);
+	delete process.env.BREEZE_TTS_SAVE_OUTPUT;
+
+	// Ephemeral bypass: after-playback uses a temp file that is printed to
+	// the console and deleted once playback finishes.
+	const consoleLines: string[] = [];
+	const originalConsoleError = console.error;
+	console.error = (...parts: unknown[]) => {
+		consoleLines.push(parts.map(String).join(" "));
+	};
+	let ephemeralFinished;
+	try {
+		const ephemeral = await sessions.startSpeechSession({
+			voiceId: "test-voice",
+			play: true,
+			playbackMode: "after",
+			saveOutput: false,
+			ephemeralAfterPlayback: true,
+		});
+		assert.equal(ephemeral.saveOutput, false);
+		assert.equal(ephemeral.ephemeralAfterPlayback, true);
+		await sessions.sendSpeechText(ephemeral.id, "Temporary.");
+		ephemeralFinished = await sessions.endSpeechSession(ephemeral.id);
+		assert.equal(ephemeralFinished.state, "done");
+		assert.equal(ephemeralFinished.ephemeralAfterPlayback, true);
+		assert.ok(ephemeralFinished.wavPath, "ephemeral session should report its temp file while playing");
+		assert.ok(ephemeralFinished.wavPath!.includes("breeze-tts-ephemeral"));
+		await speech.waitPlaybackIdle();
+		// Playback lifecycle cleanup is chained after idle resolves; give the
+		// chained rm a tick to land.
+		for (let attempt = 0; attempt < 50; attempt++) {
+			const stillThere = await fs
+				.stat(path.dirname(ephemeralFinished.wavPath!))
+				.then(() => true, () => false);
+			if (!stillThere) break;
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+	} finally {
+		console.error = originalConsoleError;
+	}
+	assert.equal(
+		await fs.stat(path.dirname(ephemeralFinished!.wavPath!)).then(() => true, () => false),
+		false,
+		"ephemeral temp directory should be deleted after playback",
+	);
+	assert.ok(
+		consoleLines.some(
+			(line) =>
+				line.includes("ephemeral after-playback generation") &&
+				line.includes(ephemeralFinished!.id),
+		),
+		`expected a console line for the ephemeral generation, got: ${consoleLines.join(" | ")}`,
+	);
+
 	console.log("SPEECH_SESSIONS_OK");
 } finally {
 	await (await import("../src/speechSessions.ts")).shutdownSpeechSessions();
@@ -71,6 +179,8 @@ try {
 	else process.env.BREEZE_TTS_PLAYER = previousPlayer;
 	if (previousLock === undefined) delete process.env.BREEZE_TTS_PLAYBACK_LOCK;
 	else process.env.BREEZE_TTS_PLAYBACK_LOCK = previousLock;
+	if (previousSaveOutput === undefined) delete process.env.BREEZE_TTS_SAVE_OUTPUT;
+	else process.env.BREEZE_TTS_SAVE_OUTPUT = previousSaveOutput;
 	delete process.env.BREEZE_TEST_CAPTURE;
 	await fs.rm(root, { recursive: true, force: true });
 }
