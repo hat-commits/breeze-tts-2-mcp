@@ -136,14 +136,23 @@ function manageBrowserConnection(ws: WebSocket): void {
 			return;
 		}
 		queuedCommands += 1;
-		commandChain = commandChain.then(async () => {
+		const runControl = async () => {
 			try {
 				await handleControl(message, ws, () => sessionId, (value) => { sessionId = value; }, (unsub) => { unsubscribeAudio = unsub; });
 				if (message.type === "end" || message.type === "cancel") terminal = true;
 			} catch (error) {
-				sendJson({ type: "error", message: String(error).slice(0, 500) });
+				try {
+					sendJson({ type: "error", message: String(error).slice(0, 500) });
+				} catch {
+					// socket already gone; nothing left to report to
+				}
+			} finally {
+				queuedCommands -= 1;
 			}
-		}).finally(() => { queuedCommands -= 1; });
+		};
+		// Run on settle: one failed message (or a throw while reporting it)
+		// must not silently drop every later control message.
+		commandChain = commandChain.then(runControl, runControl);
 	});
 
 }

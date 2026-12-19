@@ -7,66 +7,68 @@
  *   npx tsx src/cli.ts --text "Hello there." --instruction "Calm and clear."
  *   node dist/src/cli.js --text "..." [--voice default] [--cfg-scale 2]
  *        [--max-chunk-chars 200] [--pause-ms 400] [--no-clean] [--seed 42]
- *        [--no-play] [--background] [--no-save-output] [--save-output]
+ *        [--no-play] [--no-save-output] [--save-output]
+ *
+ * The CLI always runs in the foreground. Background jobs belong to the MCP
+ * server process; poll them with its `speechJobs` tool.
  */
 
-import {
-	describeSpeechJobs,
-	type SpeechRequest,
-	speakText,
-	submitSpeech,
-} from "./speech.ts";
+import { type SpeechRequest, speakText } from "./speech.ts";
 
-interface ParsedArgs {
-	request: SpeechRequest;
-	jobs: boolean;
-}
-
-function parseArgs(argv: string[]): ParsedArgs {
+function parseArgs(argv: string[]): SpeechRequest {
 	const request: SpeechRequest = {};
-	let jobs = false;
+	let index = 0;
+
+	// The next token must exist and not be another flag — a missing value is
+	// a usage error, never a silent undefined/empty.
+	const valueAfter = (flag: string): string => {
+		const value = argv[index + 1];
+		if (value === undefined || value.startsWith("--")) {
+			throw new Error(`${flag} expects a value`);
+		}
+		return value;
+	};
 
 	const setNumber = (
 		key: "cfgScale" | "maxChunkChars" | "pauseMs" | "seed",
 		value: string,
 	): void => {
 		const parsed = Number(value);
-		if (!Number.isFinite(parsed)) {
+		if (value.trim() === "" || !Number.isFinite(parsed)) {
 			throw new Error(`${key} expects a number, got: ${value}`);
 		}
-		request[key === "seed" ? "seed" : key] = parsed;
+		request[key] = parsed;
 	};
 
-	for (let index = 0; index < argv.length; index++) {
+	for (; index < argv.length; index++) {
 		const arg = argv[index];
-		const value = argv[index + 1];
 		switch (arg) {
 			case "--text":
-				request.text = value ?? "";
+				request.text = valueAfter("--text");
 				index++;
 				break;
 			case "--instruction":
-				request.instruction = value;
+				request.instruction = valueAfter("--instruction");
 				index++;
 				break;
 			case "--voice":
-				request.voiceId = value;
+				request.voiceId = valueAfter("--voice");
 				index++;
 				break;
 			case "--cfg-scale":
-				setNumber("cfgScale", value ?? "");
+				setNumber("cfgScale", valueAfter("--cfg-scale"));
 				index++;
 				break;
 			case "--max-chunk-chars":
-				setNumber("maxChunkChars", value ?? "");
+				setNumber("maxChunkChars", valueAfter("--max-chunk-chars"));
 				index++;
 				break;
 			case "--pause-ms":
-				setNumber("pauseMs", value ?? "");
+				setNumber("pauseMs", valueAfter("--pause-ms"));
 				index++;
 				break;
 			case "--seed":
-				setNumber("seed", value ?? "");
+				setNumber("seed", valueAfter("--seed"));
 				index++;
 				break;
 			case "--no-clean":
@@ -81,18 +83,12 @@ function parseArgs(argv: string[]): ParsedArgs {
 			case "--save-output":
 				request.saveOutput = true;
 				break;
-			case "--background":
-				request.background = true;
-				break;
-			case "--jobs":
-				jobs = true;
-				break;
 			case "--help":
 			case "-h":
 				console.log(
 					"Usage: breeze-speak --text TEXT [--instruction DIR] [--voice ID] [--cfg-scale N]\n" +
 						"                   [--max-chunk-chars N] [--pause-ms N] [--seed N]\n" +
-						"                   [--no-clean] [--no-play] [--background] [--no-save-output] [--save-output] [--jobs]",
+						"                   [--no-clean] [--no-play] [--no-save-output] [--save-output]",
 				);
 				process.exit(0);
 				break;
@@ -100,27 +96,15 @@ function parseArgs(argv: string[]): ParsedArgs {
 				throw new Error(`unknown argument: ${arg}`);
 		}
 	}
-	return { request, jobs };
+	return request;
 }
 
 async function main(): Promise<void> {
-	const { request, jobs } = parseArgs(process.argv.slice(2));
+	const request = parseArgs(process.argv.slice(2));
 
-	if (jobs) {
-		console.log(describeSpeechJobs());
-		return;
-	}
 	if (!request.text) {
 		console.error("Error: --text is required");
 		process.exitCode = 1;
-		return;
-	}
-
-	if (request.background) {
-		const job = submitSpeech(request);
-		console.log(
-			`Speech job [${job.id}] submitted (${job.pieces.length} sentence pieces) — generating in the background and playing in order.`,
-		);
 		return;
 	}
 
@@ -133,7 +117,7 @@ async function main(): Promise<void> {
 	const piecesNote =
 		job.pieces.length > 1 ? ` in ${job.pieces.length} sentence pieces` : "";
 	console.log(
-		`Spoke ${job.audioSeconds}s of audio${piecesNote}.\n${job.wavPath ? `Saved: ${job.wavPath}` : "Not saved (saveOutput is off)."}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\\n${job.directiveNote}` : ""}`,
+		`Spoke ${job.audioSeconds}s of audio${piecesNote}.\n${job.wavPath ? `Saved: ${job.wavPath}` : "Not saved (saveOutput is off)."}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\n${job.directiveNote}` : ""}`,
 	);
 }
 

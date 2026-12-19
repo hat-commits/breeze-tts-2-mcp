@@ -27,6 +27,10 @@ export function cleanForSpeech(input: string): string {
 	text = text.replace(/~~~[\s\S]*?~~~/g, "\n\n");
 	text = text.replace(/`{3,}|~{3,}/g, "\n\n"); // unterminated fence leftovers
 
+	// footnote definitions are dropped whole (before refs are stripped,
+	// which would otherwise leave ": note text" behind)
+	text = text.replace(/^[ \t]{0,3}\[[^\]]+\]:.*$/gm, "");
+
 	// images and link URLs go; the label text stays
 	text = text.replace(/!\[[^\]]*\]\([^)]*\)/g, " ");
 	text = text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1");

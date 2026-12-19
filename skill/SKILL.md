@@ -26,10 +26,10 @@ npx tsx src/cli.ts --text "Hello there." --instruction "Calm and clear."
 # or after npm run build:
 node dist/src/cli.js --text "..." [--instruction ...] [--voice default]
      [--cfg-scale 2] [--max-chunk-chars 200] [--pause-ms 400]
-     [--seed 42] [--no-clean] [--no-play] [--background] [--jobs]
+     [--seed 42] [--no-clean] [--no-play]
 ```
 
-Check progress at any time: `node dist/src/cli.js --jobs` (or the `speechJobs` MCP tool).
+Background jobs live in the MCP server process — check their progress with the `speechJobs` MCP tool. (The CLI has no job flags; it always runs in the foreground.)
 
 ## When NOT to speak
 

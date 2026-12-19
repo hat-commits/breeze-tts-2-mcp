@@ -11,7 +11,7 @@ const MAX_ACTIVE = envInt("BREEZE_TTS_MAX_SESSIONS", 4, 1, 16);
 const MAX_RETAINED = envInt("BREEZE_TTS_SESSION_HISTORY", 40, 5, 200);
 const MAX_TEXT_CHARS = envInt("BREEZE_TTS_SESSION_MAX_CHARS", 100_000, 1_000, 1_000_000);
 const MAX_AUDIO_BYTES = envInt("BREEZE_TTS_SESSION_MAX_BYTES", 128 * 1024 * 1024, 1024, 0xffff_ff00);
-const IDLE_MS = envInt("BREEZE_TTS_SESSION_IDLE_MS", 10 * 60_000, 10_000, 24 * 60 * 60_000);
+const IDLE_MS = envInt("BREEZE_TTS_SESSION_IDLE_MS", 10 * 60_000, 250, 24 * 60 * 60_000);
 
 type PlaybackMode = "stream" | "after";
 
@@ -318,8 +318,16 @@ function acceptAudio(record: ManagedSession, chunk: Buffer): void {
 	record.breeze.pauseIncoming();
 	record.ioChain = record.ioChain.then(async () => {
 		await record.writer.append(chunk);
-		if (record.audioListeners.size > 0) {
-			await Promise.all([...record.audioListeners].map((listener) => listener(chunk)));
+		// Isolate listeners: one slow/failing consumer (e.g. a browser socket)
+		// is unsubscribed and logged, never allowed to fail the session or
+		// starve the writer/other listeners.
+		for (const listener of [...record.audioListeners]) {
+			try {
+				await listener(chunk);
+			} catch (error) {
+				record.audioListeners.delete(listener);
+				console.error(`[breeze-tts] audio listener failed; unsubscribed (session ${record.id}): ${error}`);
+			}
 		}
 		if (record.play && record.playbackMode === "stream") {
 			record.playback ??= await openStreamingPlayback(record.sampleRate);
@@ -345,8 +353,11 @@ async function failSession(record: ManagedSession, error: Error): Promise<void> 
 }
 
 function enqueueCommand(record: ManagedSession, command: () => Promise<void>): Promise<void> {
-	record.commandChain = record.commandChain.then(command);
-	return record.commandChain;
+	// Run on settle and keep the shared chain resolved: one failed command
+	// surfaces to its own caller without bricking later commands.
+	const result = record.commandChain.then(command, command);
+	record.commandChain = result.catch(() => {});
+	return result;
 }
 
 function requireSession(id: string): ManagedSession {

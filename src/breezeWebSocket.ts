@@ -121,19 +121,24 @@ export class BreezeWebSocketSession extends EventEmitter {
 
 	async start(options: BreezeSessionOptions = {}): Promise<BreezeControlMessage> {
 		if (this.stateValue !== "ready") throw new Error(`Cannot start session in state ${this.stateValue}`);
-		const started = this.waitFor("started");
-		await this.sendControl({
-			type: "start",
-			...(options.voiceId ? { voice_id: options.voiceId } : {}),
-			...(options.instruction ? { instruction: options.instruction } : {}),
-			...(options.refText ? { ref_text: options.refText } : {}),
-			...(options.cfgScale !== undefined ? { cfg_scale: options.cfgScale } : {}),
-			...(options.seed !== undefined ? { seed: options.seed } : {}),
-			...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
-			...(options.topK !== undefined ? { top_k: options.topK } : {}),
-			...(options.splitChars !== undefined ? { split_chars: options.splitChars } : {}),
-		});
-		const message = await started;
+		const started = this.waitForHandle("started");
+		try {
+			await this.sendControl({
+				type: "start",
+				...(options.voiceId ? { voice_id: options.voiceId } : {}),
+				...(options.instruction ? { instruction: options.instruction } : {}),
+				...(options.refText ? { ref_text: options.refText } : {}),
+				...(options.cfgScale !== undefined ? { cfg_scale: options.cfgScale } : {}),
+				...(options.seed !== undefined ? { seed: options.seed } : {}),
+				...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
+				...(options.topK !== undefined ? { top_k: options.topK } : {}),
+				...(options.splitChars !== undefined ? { split_chars: options.splitChars } : {}),
+			});
+		} catch (error) {
+			started.cancel(error instanceof Error ? error : new Error(String(error)));
+			throw error;
+		}
+		const message = await started.promise;
 		this.stateValue = "generating";
 		return message;
 	}
@@ -146,17 +151,29 @@ export class BreezeWebSocketSession extends EventEmitter {
 
 	async updateInstruction(instruction: string): Promise<void> {
 		this.assertActive();
-		const set = this.waitFor("instruction_set");
-		await this.sendControl({ type: "instruction", instruction });
-		await set;
+		const set = this.waitForHandle("instruction_set");
+		try {
+			await this.sendControl({ type: "instruction", instruction });
+		} catch (error) {
+			set.cancel(error instanceof Error ? error : new Error(String(error)));
+			throw error;
+		}
+		await set.promise;
 	}
 
 	async end(text?: string): Promise<void> {
 		this.assertActive();
 		this.stateValue = "ending";
-		const done = this.waitFor("done");
-		await this.sendControl({ type: "end", ...(text ? { text } : {}) });
-		await done;
+		const done = this.waitForHandle("done");
+		try {
+			await this.sendControl({ type: "end", ...(text ? { text } : {}) });
+		} catch (error) {
+			const failure = error instanceof Error ? error : new Error(String(error));
+			done.cancel(failure);
+			this.fail(failure);
+			throw failure;
+		}
+		await done.promise;
 		this.stateValue = "done";
 		this.closeSocket();
 	}
@@ -168,10 +185,19 @@ export class BreezeWebSocketSession extends EventEmitter {
 			this.closeSocket();
 			return;
 		}
-		const cancelled = this.waitFor("cancelled");
-		await this.sendControl({ type: "cancel" });
+		const cancelled = this.waitForHandle("cancelled");
 		try {
-			await cancelled;
+			await this.sendControl({ type: "cancel" });
+		} catch (error) {
+			// Best-effort cancel: the socket is unusable, so local cleanup is
+			// the achievable outcome (no orphaned waiter, no stuck state).
+			cancelled.cancel(error instanceof Error ? error : new Error(String(error)));
+			this.stateValue = "cancelled";
+			this.closeSocket();
+			return;
+		}
+		try {
+			await cancelled.promise;
 		} finally {
 			this.stateValue = "cancelled";
 			this.closeSocket();
@@ -204,25 +230,50 @@ export class BreezeWebSocketSession extends EventEmitter {
 				socket.send(JSON.stringify(message), (error) => error ? reject(error) : resolve());
 			});
 		};
-		this.sendChain = this.sendChain.then(send);
-		return this.sendChain;
+		// Run on settle and keep the shared chain itself resolved: a failed
+		// send surfaces to its own caller without poisoning later sends.
+		const result = this.sendChain.then(send, send);
+		this.sendChain = result.catch(() => {});
+		return result;
 	}
 
-	private waitFor(type: string): Promise<BreezeControlMessage> {
-		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => {
-				this.removeWaiter(type, waiter);
-				reject(new Error(`Timed out waiting for Breeze '${type}' message`));
-			}, CONTROL_TIMEOUT_MS);
-			const waiter = (message: BreezeControlMessage) => {
-				clearTimeout(timer);
-				if (message.type === "error") reject(new Error(String(message.message ?? "Breeze WebSocket error")));
-				else resolve(message);
-			};
-			const existing = this.controlWaiters.get(type) ?? [];
-			existing.push(waiter);
-			this.controlWaiters.set(type, existing);
+	private waitForHandle(type: string): {
+		promise: Promise<BreezeControlMessage>;
+		cancel: (error: Error) => void;
+	} {
+		let resolveWaiter!: (message: BreezeControlMessage) => void;
+		let rejectWaiter!: (error: Error) => void;
+		const promise = new Promise<BreezeControlMessage>((resolve, reject) => {
+			resolveWaiter = resolve;
+			rejectWaiter = reject;
 		});
+		const timer = setTimeout(() => {
+			this.removeWaiter(type, waiter);
+			rejectWaiter(new Error(`Timed out waiting for Breeze '${type}' message`));
+		}, CONTROL_TIMEOUT_MS);
+		const waiter = (message: BreezeControlMessage) => {
+			clearTimeout(timer);
+			if (message.type === "error") rejectWaiter(new Error(String(message.message ?? "Breeze WebSocket error")));
+			else resolveWaiter(message);
+		};
+		const existing = this.controlWaiters.get(type) ?? [];
+		existing.push(waiter);
+		this.controlWaiters.set(type, existing);
+		// Cancellation/timeout rejects this promise, but the awaiter may have
+		// already bailed (e.g. the paired send failed first). Pre-attach a
+		// no-op handler so cancellation never surfaces as an unhandled
+		// rejection; real awaits of `promise` still observe the rejection.
+		promise.catch(() => {});
+		return {
+			promise,
+			// Reject and deregister immediately — used when the paired send
+			// fails so no waiter is left to reject unhandled at timeout.
+			cancel: (error: Error) => {
+				clearTimeout(timer);
+				this.removeWaiter(type, waiter);
+				rejectWaiter(error);
+			},
+		};
 	}
 
 	private removeWaiter(type: string, waiter: (message: BreezeControlMessage) => void): void {
@@ -285,7 +336,18 @@ export class BreezeWebSocketSession extends EventEmitter {
 		if (this.closed) return;
 		this.closed = true;
 		const socket = this.socket;
-		if (socket && socket.readyState !== WebSocket.CLOSED) socket.close();
+		if (!socket || socket.readyState === WebSocket.CLOSED) return;
+		socket.close();
+		// A peer that never answers the close handshake must not linger.
+		const killer = setTimeout(() => {
+			try {
+				socket.terminate();
+			} catch {
+				// already gone
+			}
+		}, 1_000);
+		killer.unref?.();
+		socket.once("close", () => clearTimeout(killer));
 	}
 }
 

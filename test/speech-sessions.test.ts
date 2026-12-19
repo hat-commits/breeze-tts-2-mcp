@@ -125,6 +125,32 @@ try {
 		false,
 	);
 
+	// Listener isolation: a throwing audio listener is unsubscribed after its
+	// first failure; the session still completes and the other listener
+	// receives every chunk.
+	const listened = await sessions.startSpeechSession({
+		voiceId: "test-voice",
+		play: false,
+		playbackMode: "stream",
+		saveOutput: true,
+	});
+	let badCalls = 0;
+	const goodChunks: Buffer[] = [];
+	sessions.subscribeSpeechAudio(listened.id, async () => {
+		badCalls += 1;
+		throw new Error("listener boom");
+	});
+	sessions.subscribeSpeechAudio(listened.id, async (pcm) => {
+		goodChunks.push(Buffer.from(pcm));
+	});
+	await sessions.sendSpeechText(listened.id, "One.");
+	await sessions.sendSpeechText(listened.id, "Two.");
+	const listenedFinished = await sessions.endSpeechSession(listened.id);
+	assert.equal(listenedFinished.state, "done");
+	assert.ok(listenedFinished.wavPath, "session with a bad listener must still finalize its WAV");
+	assert.equal(badCalls, 1, "throwing listener must be unsubscribed after its first failure");
+	assert.equal(goodChunks.length, 2, "healthy listener must receive every chunk");
+
 	// Env default: BREEZE_TTS_SAVE_OUTPUT=0 makes a session save-off unless
 	// the per-call option says otherwise.
 	process.env.BREEZE_TTS_SAVE_OUTPUT = "0";

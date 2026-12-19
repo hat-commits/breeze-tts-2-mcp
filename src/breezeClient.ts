@@ -3,8 +3,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export const BREEZE_TTS_URL =
-	process.env.BREEZE_TTS_URL ?? "http://127.0.0.1:1923";
+// Normalized once at load: trim whitespace and trailing slashes so request
+// paths (`${BREEZE_TTS_URL}/v1/...`) never double-slash; empty means default.
+const rawBreezeUrl = (process.env.BREEZE_TTS_URL ?? "").trim();
+export const BREEZE_TTS_URL = (
+	rawBreezeUrl === "" ? "http://127.0.0.1:1923" : rawBreezeUrl
+).replace(/\/+$/, "");
 export const BREEZE_TTS_VOICE = process.env.BREEZE_TTS_VOICE ?? "default";
 export const VOICE_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
