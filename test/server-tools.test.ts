@@ -12,6 +12,7 @@ const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "breeze-server-tools-"))
 
 // Controllable fake Breeze engine: flip a mode to 500 to drive error paths.
 const fake = { speech: 200, voices: 200, register: 200, del: 200 };
+const registerBodies: string[] = [];
 const pcm = Buffer.alloc(48_000);
 for (let i = 0; i < pcm.length; i += 2) pcm.writeInt16LE(5000, i);
 const entry = (id: string) => ({
@@ -33,6 +34,9 @@ const fakeHttp = http.createServer((req, res) => {
 	}
 	if (req.method === "POST" && url === "/v1/voices") {
 		if (fake.register !== 200) { res.writeHead(500).end("register boom"); return; }
+		const chunks: Buffer[] = [];
+		req.on("data", (chunk) => chunks.push(chunk as Buffer));
+		req.on("end", () => registerBodies.push(Buffer.concat(chunks).toString("latin1")));
 		res.writeHead(200, { "Content-Type": "application/json" });
 		res.end(JSON.stringify(entry("registered-voice")));
 		return;
@@ -125,6 +129,18 @@ try {
 	await expectError("saveVoice", { path: wavPath, refText: "hello", name: "bad name!" }, "voice name can only use");
 	await expectError("saveVoice", { path: path.join(workDir, "missing.wav"), refText: "hello" }, "Error registering voice:");
 	await expectOk("saveVoice", { path: wavPath, refText: "hello" }, "registered");
+	// Unnamed registration: ref audio + transcript posted, no name field.
+	assert.ok(registerBodies.length >= 1, "register endpoint must be called");
+	const unnamedBody = registerBodies[registerBodies.length - 1];
+	assert.ok(unnamedBody.includes('name="ref_audio"'), "unnamed register must post ref_audio");
+	assert.ok(unnamedBody.includes("hello"), "unnamed register must post the transcript");
+	assert.ok(!unnamedBody.includes('name="name"'), "unnamed register must omit the name field");
+
+	// Named registration: the name field is posted and the voice is permanent.
+	await expectOk("saveVoice", { path: wavPath, refText: "hello", name: "my-voice" }, "saved permanently");
+	const namedBody = registerBodies[registerBodies.length - 1];
+	assert.ok(namedBody.includes('name="name"'), "named register must post a name field");
+	assert.ok(namedBody.includes("my-voice"), "named register must post the voice name");
 
 	// deleteVoice: success + engine failure
 	await expectOk("deleteVoice", { voiceId: "default" }, "dropped");
@@ -146,7 +162,8 @@ try {
 	// speakGuide + speechJobs success paths carry no isError.
 	const guide = await call("speakGuide", {});
 	assert.notEqual(guide.isError, true);
-	assert.ok(text(guide).length > 100, "speakGuide must return the skill text");
+	const skillMd = await fs.readFile(path.join(root, "skill", "SKILL.md"), "utf8");
+	assert.equal(text(guide), skillMd, "speakGuide must return the shipped SKILL.md verbatim");
 	await expectOk("speechJobs", {}, "done");
 
 	console.log("SERVER_TOOLS_OK");

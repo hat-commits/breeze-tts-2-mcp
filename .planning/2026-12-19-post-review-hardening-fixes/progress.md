@@ -92,6 +92,21 @@ Use this file as the chronological record of work performed, files changed, vali
 **Tests:**
 - `test/server-args.test.ts` (new): nine usage-error subprocess cases asserting exit 2 + usage + fail-fast (no hang), `--help` exit 0, and a trailing-slash/whitespace `BREEZE_TTS_URL` reaching a fake engine only at single-slash `/v1/voices`. `SERVER_ARGS_OK`; `SERVER_TOOLS_OK` and `MCP_SPEECH_SESSION_E2E_OK` re-verified.
 
+
+## Phase 8 session (2026-12-19): test infrastructure, CI & missing coverage — complete
+
+**Code changes:**
+- `src/speechSessions.ts`: idle-timeout env minimum relaxed 10000ms -> 250ms (test seam, per Phase 1 decision).
+- `package.json`: `test` aggregator (build + all 13 hermetic suites sequentially), `test:live` for engine-dependent scripts; `test:e2e`/`test:browser` unchanged.
+- `.github/workflows/ci.yml`: push/PR matrix Node 20/22, `npm ci`, `npm test` (hermetic only).
+
+**Tests:**
+- `test/session-limits.test.ts` (new): MAX_ACTIVE rejection, session text cap, idle-timeout cancel frees the slot (env set before import).
+- `test/browser-bridge.test.ts`: wrong-token and pre-auth-command closes assert 1008 + "authentication failed" reason; bad/missing Origin upgrades assert 403. (Fixed an `auth_required` listener race that had made these pass via the 20s timeout path.)
+- `test/server-tools.test.ts`: register-body capture (named posts name field, unnamed omits it, transcript posted); speakGuide equals shipped `skill/SKILL.md` verbatim.
+
+**Validation:** full `npm test` green locally in ~26s (all 13 suites); `npm ci --dry-run` confirms lockfile sync for CI.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -101,11 +116,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 7 complete; starting Phase 8 (test infra/CI) |
+| Where am I? | Phase 8 complete; starting Phase 9 (docs/packaging) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Phases 1–7 done: decisions through fail-fast args |
+| What have I done? | Phases 1-8 done: decisions through test infra/CI |
 
 ---
 

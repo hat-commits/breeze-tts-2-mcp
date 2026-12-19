@@ -21,7 +21,9 @@
 		"test:e2e": "tsx test/e2e.ts",
 		"test:browser": "tsx test/browser-bridge.test.ts",
 		"example:streaming": "tsx examples/streaming-client.ts",
-		"bundle": "esbuild src/server.ts --bundle --platform=node --format=esm --outfile=dist/src/server.bundle.mjs --log-level=warning && esbuild src/cli.ts --bundle --platform=node --format=esm --outfile=dist/src/cli.bundle.mjs --log-level=warning"
+		"bundle": "esbuild src/server.ts --bundle --platform=node --format=esm --outfile=dist/src/server.bundle.mjs --log-level=warning && esbuild src/cli.ts --bundle --platform=node --format=esm --outfile=dist/src/cli.bundle.mjs --log-level=warning",
+		"test": "npm run build && tsx test/save-output.test.ts && tsx test/speech-sessions.test.ts && tsx test/streaming-wav.test.ts && tsx test/breeze-websocket.test.ts && tsx test/playback-lock.test.ts && tsx test/playback-resilience.test.ts && tsx test/split-textclean.test.ts && tsx test/browser-bridge.test.ts && tsx test/session-limits.test.ts && tsx test/server-tools.test.ts && tsx test/cast-cache.test.ts && tsx test/server-args.test.ts && tsx test/e2e-speech-sessions.ts",
+		"test:live": "tsx test/e2e.ts && tsx test/e2e-http.ts && tsx test/speak-semantics.ts && tsx test/speakscript.ts && tsx test/directives.ts && tsx test/prod-smoke.ts"
 	},
 	"dependencies": {
 		"@modelcontextprotocol/sdk": "^1.20.0",

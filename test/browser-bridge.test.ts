@@ -130,6 +130,52 @@ try {
 	assert.equal(unsavedDone.saveOutput, false);
 	second.socket.close();
 
+	// --- Auth failures: wrong token and pre-auth commands close 1008 ---
+	const waitClose = (socket: WebSocket): Promise<{ code: number; reason: string }> =>
+		new Promise((resolve) => socket.once("close", (code, reason) =>
+			resolve({ code, reason: reason.toString() })));
+	const wsUrl = `ws://127.0.0.1:${bridgePort}/browser-ws`;
+
+	// Handlers attach synchronously at construction: auth_required can land
+	// before an `await once(socket, "open")` continuation runs.
+	const wrongToken = new WebSocket(wsUrl, { headers: { Origin: origin } });
+	const wrongClosed = waitClose(wrongToken);
+	wrongToken.on("message", (data) => {
+		const message = JSON.parse(data.toString()) as { type?: string };
+		if (message.type === "auth_required") {
+			wrongToken.send(JSON.stringify({ type: "auth", token: "wrong-token" }));
+		}
+	});
+	const wrongResult = await wrongClosed;
+	assert.equal(wrongResult.code, 1008, "wrong token must close 1008");
+	assert.match(wrongResult.reason, /authentication failed/, "wrong token must fail auth, not time out");
+
+	const preAuth = new WebSocket(wsUrl, { headers: { Origin: origin } });
+	const preAuthClosed = waitClose(preAuth);
+	preAuth.on("message", (data) => {
+		const message = JSON.parse(data.toString()) as { type?: string };
+		if (message.type === "auth_required") {
+			preAuth.send(JSON.stringify({ type: "start", voiceId: "browser-test" }));
+		}
+	});
+	const preAuthResult = await preAuthClosed;
+	assert.equal(preAuthResult.code, 1008, "pre-auth command must close 1008");
+	assert.match(preAuthResult.reason, /authentication failed/);
+
+	// --- Origin failures: cross-origin or missing Origin never upgrades ---
+	const handshakeStatus = async (socket: WebSocket): Promise<number> =>
+		new Promise((resolve) => {
+			socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? -1));
+			socket.once("error", () => resolve(-2));
+			socket.once("close", () => resolve(-3));
+		});
+	const evilOrigin = new WebSocket(wsUrl, { headers: { Origin: "http://evil.example" } });
+	assert.equal(await handshakeStatus(evilOrigin), 403, "cross-origin upgrade must be rejected 403");
+	evilOrigin.terminate();
+	const noOrigin = new WebSocket(wsUrl);
+	assert.equal(await handshakeStatus(noOrigin), 403, "origin-less upgrade must be rejected 403");
+	noOrigin.terminate();
+
 	console.log("BROWSER_BRIDGE_OK");
 } finally {
 	bridge?.clients.forEach((client) => client.terminate());

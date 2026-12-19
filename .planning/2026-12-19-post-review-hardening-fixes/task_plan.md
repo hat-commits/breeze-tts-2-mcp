@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Phase 8: `npm test` aggregator for hermetic suites, GitHub Actions CI (Node 20/22), coverage for session limits / idle timeout / auth pass-through.
+Phase 9: refresh README (Tests/tool docs), `prepack` build-on-publish, remove `test/` from shipped `dist/`. Final verification pass.
 
 ## Current Phase
 
-Phase 8 — Test infrastructure, CI & missing coverage
+Phase 9 — Documentation & packaging
 
 ## Phases
 
@@ -71,17 +71,17 @@ Phase 8 — Test infrastructure, CI & missing coverage
 
 ### Phase 8: Test Infrastructure, CI & Missing Coverage
 
-- [ ] `package.json`: add `test` aggregator (build, then the hermetic suites sequentially: save-output, speech-sessions, streaming-wav, breeze-websocket, browser-bridge, playback-lock, mocked e2e-speech-sessions) and `test:live` for engine-dependent scripts (`e2e.ts`, `e2e-http.ts`, `speak-semantics.ts`, `speakscript.ts`, `directives.ts`, `prod-smoke.ts`); keep `test:e2e`/`test:browser` working as aliases or fold them in and update references
-- [ ] `.github/workflows/ci.yml`: on push/PR, matrix Node 20/22, `npm ci`, build, `npm test` (hermetic only; no engine/GPU)
-- [ ] New coverage: `saveVoice` tool via fake HTTP register capture (named, unnamed, invalid-name `isError`), `speakGuide` returns the shipped `skill/SKILL.md` in repo layout, browser auth failures (wrong token closes 1008; missing/bad Origin upgrade rejected 403), session limits (MAX_ACTIVE rejection, session text cap — subprocess with env since consts load at import; idle timeout cancels an idle session)
-- **Status:** in_progress
+- [x] `package.json`: add `test` aggregator (build, then the hermetic suites sequentially: save-output, speech-sessions, streaming-wav, breeze-websocket, browser-bridge, playback-lock, mocked e2e-speech-sessions) and `test:live` for engine-dependent scripts (`e2e.ts`, `e2e-http.ts`, `speak-semantics.ts`, `speakscript.ts`, `directives.ts`, `prod-smoke.ts`); keep `test:e2e`/`test:browser` working as aliases or fold them in and update references
+- [x] `.github/workflows/ci.yml`: on push/PR, matrix Node 20/22, `npm ci`, build, `npm test` (hermetic only; no engine/GPU)
+- [x] New coverage: `saveVoice` tool via fake HTTP register capture (named, unnamed, invalid-name `isError`), `speakGuide` returns the shipped `skill/SKILL.md` in repo layout, browser auth failures (wrong token closes 1008; missing/bad Origin upgrade rejected 403), session limits (MAX_ACTIVE rejection, session text cap — subprocess with env since consts load at import; idle timeout cancels an idle session)
+- **Status:** complete
 
 ### Phase 9: Documentation & Packaging
 
 - [ ] `README.md` Tests section rewritten: table of suites with command, engine required or hermetic, and what each covers; correct the `test:e2e` description; CLI section reflects dropped `--background`/`--jobs`
 - [ ] Packaging: `tsconfig.build.json` excluding tests for the shipped build (build script uses it), a `typecheck` script covering tests via the existing tsconfig, `prepack` build (per Phase 1 decision); verify `npm pack` contents contain `dist` without compiled tests and bins resolve from a clean tree
 - [ ] Formatter/lint only if Phase 1 decided to include it; otherwise record the deferral in findings.md
-- **Status:** pending
+- **Status:** in_progress
 
 ## Key Questions
 
