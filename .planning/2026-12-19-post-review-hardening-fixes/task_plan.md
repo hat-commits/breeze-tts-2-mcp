@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Confirm the Key Questions (formatter scope, prepack vs prepare, cast-cache keying/lifetime, playback watchdog values, strict server-arg behavior, CI matrix, test-seam allowances), then start Phase 2.
+Phase 3: add `isError: true` to every tool error return in `src/server.ts` and cover each error path with a fake-engine server test.
 
 ## Current Phase
 
-Phase 1 — Decisions & confirmation
+Phase 3 — Tool error contract (`isError`)
 
 ## Phases
 
@@ -18,29 +18,29 @@ Phase 1 — Decisions & confirmation
 
 - [x] Inventory the review findings with file:line evidence (see findings.md) and record user scope: include 1, 3, 4, 6, 7, 8, 10, 11, 13, 14; exclude 2, 5, 9, 12
 - [x] Item 6 decision recorded: drop `--background` and `--jobs` from the `breeze-speak` CLI entirely (no persisted job store); MCP `background`/`speechJobs` unchanged
-- [ ] Confirm formatter/lint scope: recommended defer repo-wide format/lint (one-time churn) — item 14 then covers only tsconfig split + prepack; confirm or request full reformat
-- [ ] Confirm packaging: recommended `prepack` build (not `prepare`, which also runs for contributors on install)
-- [ ] Confirm cast-voice cache: process-lifetime memo keyed by cast name + description, validated against the freshly listed library each call, invalidated by `deleteVoice`
-- [ ] Confirm playback watchdog: per-clip timeout derived from clip duration (WAV file size / PCM stream idle gap) + margin, SIGTERM then SIGKILL, lock always released
-- [ ] Confirm strict server args: unknown flag or bad `--http`/`--host` value fails fast with usage on stderr before bootstrap; unknown-flag exit code 2
-- [ ] Confirm test seams allowed where needed: playback-lock deadline overridable for tests, session-limit/idle tests via subprocess env (consts are read at module load), idle-timeout test may wait out the 10s envInt minimum or the minimum may be relaxed
-- **Status:** in_progress
+- [x] Confirm formatter/lint scope: recommended defer repo-wide format/lint (one-time churn) — item 14 then covers only tsconfig split + prepack; confirm or request full reformat
+- [x] Confirm packaging: recommended `prepack` build (not `prepare`, which also runs for contributors on install)
+- [x] Confirm cast-voice cache: process-lifetime memo keyed by cast name + description, validated against the freshly listed library each call, invalidated by `deleteVoice`
+- [x] Confirm playback watchdog: per-clip timeout derived from clip duration (WAV file size / PCM stream idle gap) + margin, SIGTERM then SIGKILL, lock always released
+- [x] Confirm strict server args: unknown flag or bad `--http`/`--host` value fails fast with usage on stderr before bootstrap; unknown-flag exit code 2
+- [x] Confirm test seams allowed where needed: playback-lock deadline overridable for tests, session-limit/idle tests via subprocess env (consts are read at module load), idle-timeout test may wait out the 10s envInt minimum or the minimum may be relaxed
+- **Status:** complete
 
 ### Phase 2: Async Chain Hardening + Listener Isolation
 
-- [ ] `src/speech.ts`: restructure `queueWavFile` so lock acquisition is inside the try/finally (lock close can't leak) and the FIFO self-heals (`playbackQueue = lifecycle.catch(log)` like `openStreamingPlayback`); audit `queuePcmPlayback`/`openStreamingPlayback` for the same pattern; `waitPlaybackIdle` resolves after logging instead of rejecting the chain into callers
-- [ ] `src/speech.ts`: playback watchdog — bound each clip's playback (WAV: duration from file size + margin; streaming sink: max gap between writes), SIGTERM→SIGKILL on expiry, always release lock and continue the FIFO
-- [ ] `src/breezeWebSocket.ts`: eliminate orphaned `waitFor` waiters in `start`/`updateInstruction`/`end`/`cancel` (cancel/remove waiter when the preceding send fails; `cancel()` must still transition state on send failure); make `sendChain` recover per-send so one failure doesn't poison later sends
-- [ ] `src/speechSessions.ts`: `enqueueCommand` recovers per command (run on settle, surface each command's own error); `acceptAudio` isolates audio listeners — per-listener catch, log, unsubscribe the offender, session/writer/playback unaffected
-- [ ] `src/browserBridge.ts`: `commandChain` recovers per message so one failure (including a throw from the error reply itself) can't silently drop later control messages
-- [ ] Tests: lock-timeout recovery (needs a deadline seam for tests), WebSocket start-then-die rejects cleanly with no unhandled rejection and no 15s hang, failed-send-then-send surfaces per-call errors, throwing audio listener is dropped while the session completes and keeps recording, hung fake player is killed at the watchdog and the lock frees for the next clip
-- **Status:** pending
+- [x] `src/speech.ts`: restructure `queueWavFile` so lock acquisition is inside the try/finally (lock close can't leak) and the FIFO self-heals (`playbackQueue = lifecycle.catch(log)` like `openStreamingPlayback`); audit `queuePcmPlayback`/`openStreamingPlayback` for the same pattern; `waitPlaybackIdle` resolves after logging instead of rejecting the chain into callers
+- [x] `src/speech.ts`: playback watchdog — bound each clip's playback (WAV: duration from file size + margin; streaming sink: max gap between writes), SIGTERM→SIGKILL on expiry, always release lock and continue the FIFO
+- [x] `src/breezeWebSocket.ts`: eliminate orphaned `waitFor` waiters in `start`/`updateInstruction`/`end`/`cancel` (cancel/remove waiter when the preceding send fails; `cancel()` must still transition state on send failure); make `sendChain` recover per-send so one failure doesn't poison later sends
+- [x] `src/speechSessions.ts`: `enqueueCommand` recovers per command (run on settle, surface each command's own error); `acceptAudio` isolates audio listeners — per-listener catch, log, unsubscribe the offender, session/writer/playback unaffected
+- [x] `src/browserBridge.ts`: `commandChain` recovers per message so one failure (including a throw from the error reply itself) can't silently drop later control messages
+- [x] Tests: lock-timeout recovery (needs a deadline seam for tests), WebSocket start-then-die rejects cleanly with no unhandled rejection and no 15s hang, failed-send-then-send surfaces per-call errors, throwing audio listener is dropped while the session completes and keeps recording, hung fake player is killed at the watchdog and the lock frees for the next clip
+- **Status:** complete
 
 ### Phase 3: Tool Error Contract (`isError`)
 
 - [ ] `src/server.ts`: add `isError: true` to every error return — `speak` (job error + catch), `listVoices`, `designVoice` (incl. invalid-name early return), `saveVoice` (incl. invalid-name early return), `deleteVoice`, `speakScript` (no-speakable-text, job error, catch); audit all `registerTool` handlers for any missed error path; message text unchanged
 - [ ] Tests: fake-engine server harness (extend `test/e2e-speech-sessions.ts` pattern or new `test/server-tools.test.ts`) asserting `isError === true` on each tool's error path and absent/false on success paths
-- **Status:** pending
+- **Status:** in_progress
 
 ### Phase 4: CLI Cleanup
 

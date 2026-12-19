@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { WebSocketServer } from "ws";
+import { EventEmitter, once } from "node:events";
+import WebSocket, { WebSocketServer } from "ws";
 import { BreezeWebSocketSession, discoverWebSocketUrl } from "../src/breezeWebSocket.ts";
 
 const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
@@ -81,6 +81,64 @@ try {
 		BreezeWebSocketSession.connect({ url: `${url}/bad-format` }),
 		/closed before ready/,
 	);
+
+	// Send-failure recovery: a failed start rejects promptly (its waiter is
+	// cancelled, not orphaned to reject unhandled at the control timeout),
+	// and the send chain is not poisoned — a later start still goes through.
+	const unhandled: unknown[] = [];
+	const onUnhandled = (error: unknown) => { unhandled.push(error); };
+	process.on("unhandledRejection", onUnhandled);
+	try {
+		class StubSocket extends EventEmitter {
+			readyState = 1; // WebSocket.OPEN
+			sent: string[] = [];
+			failSends = false;
+			send(data: unknown, cb?: (error?: Error) => void): void {
+				this.sent.push(String(data));
+				if (this.failSends) {
+					queueMicrotask(() => cb?.(new Error("stub send failed")));
+					return;
+				}
+				queueMicrotask(() => {
+					cb?.();
+					const parsed = JSON.parse(String(data)) as { type?: string };
+					if (parsed.type === "start") {
+						this.emit("message", Buffer.from(JSON.stringify({ type: "started", voice_id: "stub-voice" })), false);
+					}
+				});
+			}
+			close(): void {
+				this.readyState = 3;
+				this.emit("close", 1000, Buffer.alloc(0));
+			}
+			terminate(): void {
+				this.readyState = 3;
+				this.emit("close", 1006, Buffer.alloc(0));
+			}
+			pause(): void {}
+			resume(): void {}
+		}
+		const stub = new StubSocket();
+		const connecting = BreezeWebSocketSession.connect({
+			url: "ws://stub",
+			socketFactory: () => stub as unknown as WebSocket,
+		});
+		await new Promise((resolve) => setImmediate(resolve));
+		stub.emit("message", Buffer.from(JSON.stringify({ type: "ready", sample_rate: 24000, format: "pcm_s16le" })), false);
+		const stubSession = await connecting;
+		stub.failSends = true;
+		await assert.rejects(stubSession.start({ voiceId: "x" }), /stub send failed/);
+		assert.equal(stub.sent.length, 1);
+		stub.failSends = false;
+		await stubSession.start({ voiceId: "x" });
+		assert.equal(stubSession.state, "generating");
+		assert.equal(stub.sent.length, 2, "second send must actually be attempted (chain not poisoned)");
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		assert.deepEqual(unhandled, [], "no orphaned waiter may reject unhandled");
+		await stubSession.close();
+	} finally {
+		process.off("unhandledRejection", onUnhandled);
+	}
 
 	console.log("BREEZE_WEBSOCKET_OK");
 } finally {

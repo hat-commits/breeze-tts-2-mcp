@@ -27,6 +27,23 @@ Use this file as the chronological record of work performed, files changed, vali
 | Plan status report | `check-complete.sh --phase-counts <new plan>/task_plan.md` | `9 0` (nine phases, none complete) | `9 0`; advisory: Phase 1 in progress, 8 pending | passed |
 | Review was read-only | `git status` during review | No file changes | Reviewed `main` at `170eab7` statically; tree clean at plan creation aside from new plan files | passed |
 
+
+## Phase 2 session (2026-12-19): async chain hardening + listener isolation — complete
+
+**Code changes:**
+- `src/speech.ts`: self-healing playback FIFO (`playbackQueue.catch(log).then(...)`, lock acquired inside try, closed in finally); duration-derived watchdog (WAV size → duration + 15s margin, min 30s, fallback 600s; streaming 30s write-gap, re-armed on write/ready, cleared on end/abort); SIGTERM→SIGKILL after 2s; env test seams `BREEZE_TTS_PLAYBACK_LOCK_TIMEOUT_MS`, `BREEZE_TTS_PLAYBACK_TIMEOUT_MS`.
+- `src/breezeWebSocket.ts`: `waitForHandle()` returns `{promise, cancel}` with a pre-attached no-op catch (cancellation never surfaces unhandled; found by test — send-failure cancellation rejected with nobody awaiting); send-failure cancels the waiter in start/updateInstruction/end/cancel; `sendChain` recovers per-send; socket close escalates to `terminate()` after 1s if the close handshake stalls.
+- `src/speechSessions.ts`: `enqueueCommand` runs on settle and keeps the shared chain resolved (per-command errors still surface to their caller); `acceptAudio` isolates listeners sequentially — throwing listener unsubscribed + logged, session/healthy listeners unaffected.
+- `src/browserBridge.ts`: extracted `runControl`; increments cleared in `finally`; error `sendJson` wrapped in try/catch; chain advances via `then(runControl, runControl)`.
+
+**Tests added/updated:**
+- `test/playback-resilience.test.ts` (new): lock-timeout recovery, hung-player watchdog kill + next clip plays, streaming gap watchdog kills player and a fresh sink works after.
+- `test/breeze-websocket.test.ts`: stub-socket send-failure scenario — failed start rejects promptly, later start succeeds (chain not poisoned), zero unhandled rejections.
+- `test/speech-sessions.test.ts`: throwing audio listener unsubscribed after first failure; session completes; healthy listener receives all chunks.
+
+**Validation (all passed):**
+- `PLAYBACK_RESILIENCE_OK`, `BREEZE_WEBSOCKET_OK`, `SPEECH_SESSIONS_OK`, `LOCK_TEST_OK`, `BROWSER_BRIDGE_OK`, `SAVE_OUTPUT_OK`, `STREAMING_WAV_OK`, `MCP_SPEECH_SESSION_E2E_OK`; `npm run build` clean.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -36,11 +53,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 1 of the post-review-hardening plan; inventory done, seven semantics decisions pending user confirmation |
+| Where am I? | Phase 2 complete; starting Phase 3 (isError contract) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Delivered the ranked review; created and filled this plan; no feature code changed |
+| What have I done? | Phase 1 decisions confirmed; Phase 2 chain hardening + listener isolation implemented and tested |
 
 ---
 

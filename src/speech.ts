@@ -109,7 +109,7 @@ async function acquirePlaybackLock(): Promise<{
 	waitedMs: number;
 }> {
 	const started = Date.now();
-	const deadline = started + 120_000; // bounded by the longest plausible clip
+	const deadline = started + PLAYBACK_LOCK_TIMEOUT_MS; // bounded by the longest plausible clip
 	for (;;) {
 		if (Date.now() > deadline) {
 			throw new Error("timed out waiting for the machine-wide playback lock");
@@ -155,6 +155,44 @@ export interface QueuedPlayback {
 const HANDOFF_CONTENTION_MS = 250;
 const HANDOFF_GAP_MS = 750;
 
+// Playback bounds. The env overrides exist so tests can shrink the lock
+// deadline and the watchdog instead of waiting out real clips.
+function envIntOverride(name: string): number | undefined {
+	const raw = process.env[name];
+	if (raw === undefined) return undefined;
+	const parsed = Number(raw);
+	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+const PLAYBACK_LOCK_TIMEOUT_MS = envIntOverride("BREEZE_TTS_PLAYBACK_LOCK_TIMEOUT_MS") ?? 120_000;
+const PLAYBACK_TIMEOUT_OVERRIDE_MS = envIntOverride("BREEZE_TTS_PLAYBACK_TIMEOUT_MS");
+const PLAYBACK_MIN_TIMEOUT_MS = 30_000;
+const PLAYBACK_TIMEOUT_MARGIN_MS = 15_000;
+const PLAYBACK_FALLBACK_TIMEOUT_MS = 600_000;
+const PLAYBACK_KILL_GRACE_MS = 2_000;
+const STREAM_GAP_TIMEOUT_MS = 30_000;
+
+/** SIGTERM a player, escalating to SIGKILL after a grace period so a hung player can never hold the lock/FIFO forever. */
+function killPlayer(child: ReturnType<typeof spawn>): void {
+	if (child.exitCode !== null) return;
+	child.kill("SIGTERM");
+	const timer = setTimeout(() => {
+		if (child.exitCode === null) child.kill("SIGKILL");
+	}, PLAYBACK_KILL_GRACE_MS);
+	timer.unref?.();
+}
+
+/** How long a WAV clip may play before the watchdog kills the player: its duration (from file size) + margin, floored. */
+async function wavPlaybackTimeoutMs(wavPath: string): Promise<number> {
+	if (PLAYBACK_TIMEOUT_OVERRIDE_MS !== undefined) return PLAYBACK_TIMEOUT_OVERRIDE_MS;
+	try {
+		const { size } = await fs.stat(wavPath);
+		const seconds = Math.max(0, size - 44) / (SAMPLE_RATE * 2);
+		return Math.max(PLAYBACK_MIN_TIMEOUT_MS, Math.ceil(seconds * 1000) + PLAYBACK_TIMEOUT_MARGIN_MS);
+	} catch {
+		return PLAYBACK_FALLBACK_TIMEOUT_MS;
+	}
+}
+
 export async function queueWavFile(wavPath: string): Promise<QueuedPlayback> {
 	const player = await findPlayer();
 	if (!player) {
@@ -163,37 +201,52 @@ export async function queueWavFile(wavPath: string): Promise<QueuedPlayback> {
 			lifecycle: Promise.resolve(),
 		};
 	}
-	playbackQueue = playbackQueue.then(async () => {
-		const { server: lock, waitedMs } = await acquirePlaybackLock();
+	// Self-healing chain: recover from any earlier failure, acquire the lock
+	// INSIDE the try (a lock timeout must not reject the shared queue), and
+	// swallow/log failures so one broken clip never wedges later playback.
+	const lifecycle = playbackQueue.catch(() => {}).then(async () => {
+		let lock: net.Server | undefined;
 		try {
-			if (waitedMs > HANDOFF_CONTENTION_MS) {
+			const acquired = await acquirePlaybackLock();
+			lock = acquired.server;
+			if (acquired.waitedMs > HANDOFF_CONTENTION_MS) {
 				// another client's clip just ended — the handoff gap is dead air
 				// spent HOLDING the lock, so the next queued entry stays behind it
 				await new Promise((r) => setTimeout(r, HANDOFF_GAP_MS));
 			}
+			const timeoutMs = await wavPlaybackTimeoutMs(wavPath);
 			await new Promise<void>((resolve, reject) => {
 				const child = spawn(player, playerArgs(player, wavPath), {
 					stdio: "ignore",
 				});
-				child.on("error", reject);
+				let timedOut = false;
+				const timer = setTimeout(() => {
+					timedOut = true;
+					log(`playback watchdog: killing ${path.basename(player)} after ${timeoutMs}ms`);
+					killPlayer(child);
+				}, timeoutMs);
+				timer.unref?.();
+				const settle = (fn: () => void) => {
+					clearTimeout(timer);
+					fn();
+				};
+				child.on("error", (error) => settle(() => reject(error)));
 				child.on("exit", (code) =>
-					code === 0
-						? resolve()
-						: reject(
-								new Error(
-									`${path.basename(player)} exited with code ${code}`,
-								),
-							),
+					settle(() => {
+						if (timedOut) reject(new Error(`${path.basename(player)} playback timed out after ${timeoutMs}ms (player killed)`));
+						else if (code === 0) resolve();
+						else reject(new Error(`${path.basename(player)} exited with code ${code}`));
+					}),
 				);
 			});
 		} catch (error) {
 			// log and swallow: a broken link must never kill the playback chain
 			log("playback failed:", error);
 		} finally {
-			lock.close();
+			lock?.close();
 		}
 	});
-	const lifecycle = playbackQueue;
+	playbackQueue = lifecycle;
 	log("queued", wavPath);
 	return {
 		message: `Queued for playback through the local speakers via ${path.basename(player)}.`,
@@ -300,6 +353,18 @@ export async function openStreamingPlayback(sampleRate: number): Promise<Streami
 	// Attach a handler immediately so a playback failure cannot become an
 	// unhandled rejection while generation is still running.
 	void finished.catch(() => {});
+	let gapTimer: NodeJS.Timeout | undefined;
+	let gapTimedOut = false;
+	const armGapWatchdog = () => {
+		clearTimeout(gapTimer);
+		const gapMs = PLAYBACK_TIMEOUT_OVERRIDE_MS ?? STREAM_GAP_TIMEOUT_MS;
+		gapTimer = setTimeout(() => {
+			gapTimedOut = true;
+			log(`streaming playback watchdog: no audio written for ${gapMs}ms; killing player`);
+			if (child) killPlayer(child);
+		}, gapMs);
+		gapTimer.unref?.();
+	};
 	const lifecycle = playbackQueue.catch(() => {}).then(async () => {
 		const { server: lock, waitedMs } = await acquirePlaybackLock();
 		try {
@@ -318,17 +383,20 @@ export async function openStreamingPlayback(sampleRate: number): Promise<Streami
 					const error = new Error(`${path.basename(player)} exited before PCM playback started (code ${code})`);
 					rejectReady(error);
 					rejectFinished(error);
-				} else if (code === 0) resolveFinished();
+				} else if (gapTimedOut) rejectFinished(new Error(`${path.basename(player)} streaming playback timed out (no audio written within the gap limit; player killed)`));
+				else if (code === 0) resolveFinished();
 				else rejectFinished(new Error(`${path.basename(player)} exited with code ${code}`));
 			});
 			stream.once("error", (error) => rejectFinished(error));
 			settled = true;
 			resolveReady();
+			armGapWatchdog();
 			await finished;
 		} catch (error) {
 			if (!settled) { settled = true; rejectReady(error instanceof Error ? error : new Error(String(error))); }
 			throw error;
 		} finally {
+			clearTimeout(gapTimer);
 			lock.close();
 		}
 	});
@@ -347,13 +415,16 @@ export async function openStreamingPlayback(sampleRate: number): Promise<Streami
 				currentInput.once("drain", resolve);
 				currentInput.once("error", reject);
 			});
+			armGapWatchdog();
 		},
 		end: async () => {
+			clearTimeout(gapTimer);
 			if (!currentInput.destroyed) currentInput.end();
 			await finished;
 		},
 		abort: async () => {
-			if (current.exitCode === null) current.kill("SIGTERM");
+			clearTimeout(gapTimer);
+			killPlayer(current);
 			await finished.catch(() => {});
 		},
 	};
