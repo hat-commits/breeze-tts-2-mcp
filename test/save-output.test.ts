@@ -47,7 +47,7 @@ try {
 	setEnv(undefined);
 	assert.equal(client.saveOutputDefault(), true, "unset env: batch defaults to save-on");
 	assert.equal(client.saveOutputDefault("batch"), true);
-	assert.equal(client.saveOutputDefault("streaming"), false, "unset env: streaming defaults to save-off");
+	assert.equal(client.saveOutputDefault("streaming"), false, "unset env: streaming sessions do not save by default");
 	assert.equal(client.resolveSaveOutput(), true);
 	assert.equal(client.resolveSaveOutput(undefined, "streaming"), false);
 	for (const falsy of ["0", "false", "no", "off", " FALSE ", "Off"]) {
@@ -90,7 +90,7 @@ try {
 	assert.equal(
 		await fs.stat(path.join(root, dayKey())).then(() => true, () => false),
 		false,
-		"save-off generation must not create the dated work dir",
+		"generation without saving must not create the dated work dir",
 	);
 
 	const unsavedPieces = await client.generateSpeech(["Hello."], {
@@ -131,9 +131,9 @@ try {
 		true,
 	);
 
-	// --- In-memory PCM playback (the save-off playback path) ---
+	// --- In-memory PCM playback when saving is disabled ---
 	const queued = await speech.queuePcmPlayback(Buffer.from([9, 0, 8, 0]));
-	assert.match(queued.message, /in-memory; not saved/);
+	assert.match(queued.message, /No file was saved/);
 	await queued.lifecycle;
 	assert.deepEqual(await fs.readFile(capturePath), Buffer.from([9, 0, 8, 0]));
 
@@ -167,7 +167,7 @@ try {
 		const cliDateDir = () => path.join(cliRoot, dayKey());
 
 		const flagOff = await runCli(["--text", "Hello.", "--no-save-output"]);
-		assert.match(flagOff, /Not saved \(saveOutput is off\)\./);
+		assert.match(flagOff, /Output was not saved \(saving is off\)\./);
 		assert.equal(
 			await fs.stat(cliDateDir()).then(() => true, () => false),
 			false,
@@ -175,7 +175,7 @@ try {
 		);
 
 		const envOff = await runCli(["--text", "Hello."], "0");
-		assert.match(envOff, /Not saved \(saveOutput is off\)\./);
+		assert.match(envOff, /Output was not saved \(saving is off\)\./);
 		assert.equal(
 			await fs.stat(cliDateDir()).then(() => true, () => false),
 			false,

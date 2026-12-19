@@ -31,7 +31,7 @@ try {
 	await assert.rejects(odd.finalize(), /incomplete 16-bit sample/);
 	await odd.discard();
 
-	// Discard sink (saveOutput off): same limits and sample rules, no file.
+	// With saving disabled, enforce the same limits and sample rules without creating a file.
 	const discard = new DiscardWavWriter(32);
 	await discard.append(Buffer.from([1])); // Odd carries work like the file writer.
 	await discard.append(Buffer.from([0, 2, 0]));

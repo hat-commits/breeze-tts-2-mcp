@@ -68,7 +68,7 @@ try {
 	assert.equal(result.state, "cancelled");
 	assert.equal(result.wavPath, undefined);
 
-	// playbackMode "after" with saving off is rejected at start (no bypass).
+	// Reject playbackMode "after" at startup when saving is off and no bypass is set.
 	await assert.rejects(
 		sessions.startSpeechSession({
 			voiceId: "test-voice",
@@ -76,22 +76,22 @@ try {
 			playbackMode: "after",
 			saveOutput: false,
 		}),
-		/playbackMode 'after' requires a saved WAV file/,
+		/playbackMode 'after' needs a saved WAV/,
 	);
 
-	// Streaming sessions now save off by default, so playbackMode "after"
-	// without an explicit saveOutput: true is rejected the same way.
+	// Streaming sessions do not save by default, so playbackMode "after"
+	// needs saveOutput: true unless the temporary-file bypass is enabled.
 	await assert.rejects(
 		sessions.startSpeechSession({
 			voiceId: "test-voice",
 			play: true,
 			playbackMode: "after",
 		}),
-		/playbackMode 'after' requires a saved WAV file/,
+		/playbackMode 'after' needs a saved WAV/,
 	);
 
-	// Save-off streaming session: streamed playback still works, nothing is
-	// written to the work dir, and the snapshot reports no path.
+	// With saving disabled, live playback still works and no file is written.
+	// The session snapshot has no WAV path.
 	const unsaved = await sessions.startSpeechSession({
 		voiceId: "test-voice",
 		play: true,
@@ -111,8 +111,8 @@ try {
 		false,
 	);
 
-	// Default-omitted session: streaming sessions save off by default now,
-	// so no file is written and the snapshot reports saveOutput=false.
+	// When saveOutput is omitted, streaming sessions do not save by default.
+	// No file is written, and the snapshot reports saveOutput=false.
 	const defaulted = await sessions.startSpeechSession({ voiceId: "test-voice", play: true, playbackMode: "stream" });
 	assert.equal(defaulted.saveOutput, false);
 	assert.equal(defaulted.ephemeralAfterPlayback, false);
@@ -151,8 +151,7 @@ try {
 	assert.equal(badCalls, 1, "throwing listener must be unsubscribed after its first failure");
 	assert.equal(goodChunks.length, 2, "healthy listener must receive every chunk");
 
-	// Env default: BREEZE_TTS_SAVE_OUTPUT=0 makes a session save-off unless
-	// the per-call option says otherwise.
+	// BREEZE_TTS_SAVE_OUTPUT=0 disables saving unless the per-call option overrides it.
 	process.env.BREEZE_TTS_SAVE_OUTPUT = "0";
 	const envOff = await sessions.startSpeechSession({ voiceId: "test-voice", play: false, playbackMode: "stream" });
 	assert.equal(envOff.saveOutput, false);
@@ -173,8 +172,8 @@ try {
 	await sessions.endSpeechSession(envOn.id);
 	delete process.env.BREEZE_TTS_SAVE_OUTPUT;
 
-	// Ephemeral bypass: after-playback uses a temp file that is printed to
-	// the console and deleted once playback finishes.
+	// After-playback can use a temporary WAV when saving is off. The server
+	// logs its path and deletes it after playback.
 	const consoleLines: string[] = [];
 	const originalConsoleError = console.error;
 	console.error = (...parts: unknown[]) => {
@@ -198,8 +197,8 @@ try {
 		assert.ok(ephemeralFinished.wavPath, "ephemeral session should report its temp file while playing");
 		assert.ok(ephemeralFinished.wavPath!.includes("breeze-tts-ephemeral"));
 		await speech.waitPlaybackIdle();
-		// Playback lifecycle cleanup is chained after idle resolves; give the
-		// chained rm a tick to land.
+		// Playback cleanup runs after the idle promise resolves. Wait briefly
+		// for the file removal to finish.
 		for (let attempt = 0; attempt < 50; attempt++) {
 			const stillThere = await fs
 				.stat(path.dirname(ephemeralFinished.wavPath!))

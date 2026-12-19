@@ -94,7 +94,7 @@ try {
 		return { socket, textMessages, waitFor };
 	}
 
-	// Explicit save-on browser session: live audio plus a saved artifact.
+	// Enable saving and check that the session streams live audio and saves a WAV.
 	const first = await connectClient();
 	first.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test", saveOutput: true }));
 	const started = await first.waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");
@@ -113,9 +113,8 @@ try {
 	assert.equal(done.saveOutput, true);
 	first.socket.close();
 
-	// Default (save-off) browser session: omitting saveOutput now saves off;
-	// live audio still arrives, but the server retains no file and reports
-	// fileAvailable=false.
+	// By default, sessions do not save unless saveOutput is set. Live audio
+	// still arrives, but the server creates no file and reports fileAvailable=false.
 	const second = await connectClient();
 	second.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test" }));
 	const unsavedStarted = await second.waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");

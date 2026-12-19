@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Minimal MCP client for Breeze streaming sessions.
+ * A small MCP client for streaming speech with Breeze.
  *
  * Examples:
  *   npx tsx examples/streaming-client.ts --text "Hello there." --playback after
@@ -44,21 +44,26 @@ function usage(): void {
 
 Options:
   -t, --text TEXT             Speak one complete text value
-  -v, --voice ID              Saved Breeze voice id (default: server default)
+  -v, --voice ID              Saved Breeze voice ID (default: server default)
   -i, --instruction TEXT      Delivery instruction
       --design DESCRIPTION    Design a voice from this description
-      --playback MODE          Local playback: stream (default) or after
-      --no-play                Do not play audio locally
-      --save-output            Save the session WAV on the server (sessions save off by default)
+      --playback MODE         Local playback: stream (default) or after
+      --no-play               Do not play audio locally
+      --save-output           Save the session WAV on the server.
+                              Sessions do not save by default.
       --ephemeral-after-playback
-                               With --playback after without --save-output: bypass the rejection via a temporary file (printed to the server console, deleted after playback)
-      --seed INTEGER           Reproducible generation seed
-      --help                   Show this help
+                              Allow --playback after when saving is off.
+                              When playback is enabled, the server logs the
+                              temporary WAV path and deletes it after playback.
+      --seed INTEGER          Reproducible generation seed
+      --help                  Show this help
 
-Without --text/positionals, reads piped stdin or starts an interactive prompt.
-Interactive commands: :instruction TEXT, :status, :end, :cancel.
-The MCP server needs a running Breeze server; BREEZE_TTS_WS_URL may override
-WebSocket discovery, and BREEZE_MCP_SERVER may point at another built server.`);
+When you omit --text and positional arguments, the client reads piped input or
+starts an interactive prompt. Interactive commands: :instruction TEXT, :status,
+:end, :cancel.
+
+A Breeze server must be running. Set BREEZE_TTS_WS_URL to override WebSocket
+discovery, or set BREEZE_MCP_SERVER to use another built MCP server.`);
 }
 
 if (args.help) {
@@ -73,7 +78,7 @@ const envForcesSave = ["1", "true", "yes", "on"].includes(
 	(process.env.BREEZE_TTS_SAVE_OUTPUT ?? "").trim().toLowerCase(),
 );
 if (args.playback === "after" && !args["save-output"] && !envForcesSave && !args["ephemeral-after-playback"]) {
-	throw new Error("--playback after requires a saved WAV; pass --save-output to save the session WAV, --ephemeral-after-playback to use a temporary file deleted after playback, or use --playback stream");
+	throw new Error("--playback after requires a saved WAV. Pass --save-output to keep one, --ephemeral-after-playback to use a temporary WAV, or choose --playback stream.");
 }
 
 const client = new Client({ name: "breeze-streaming-example", version: "1.0.0" });

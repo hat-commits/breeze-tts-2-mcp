@@ -55,16 +55,16 @@ Generic (any stdio MCP client): command `node .../dist/src/server.js`.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `BREEZE_TTS_URL` | `http://127.0.0.1:1923` | Breeze server base URL |
-| `BREEZE_TTS_WS_URL` | discovered from Breeze `/health` | Explicit WebSocket URL override for custom `--ws-port`, reverse proxies, or servers without health discovery |
-| `BREEZE_TTS_BROWSER_TOKEN` | unset | Required to enable the browser bridge on a non-loopback host; send it in the browser token prompt, never in the URL |
-| `BREEZE_TTS_MAX_SESSIONS` | `4` | Maximum simultaneous streaming sessions (1–16) |
-| `BREEZE_TTS_SESSION_MAX_CHARS` | `100000` | Maximum text characters accepted across one session |
-| `BREEZE_TTS_SESSION_MAX_BYTES` | `134217728` | Maximum output audio bytes per session (128 MiB) |
-| `BREEZE_TTS_SESSION_IDLE_MS` | `600000` | Idle session timeout (10 minutes) |
-| `BREEZE_TTS_SESSION_HISTORY` | `40` | Retained terminal session records |
+| `BREEZE_TTS_WS_URL` | discovered from Breeze `/health` | WebSocket URL override. Set it for a custom `--ws-port`, a reverse proxy, or an engine without health discovery |
+| `BREEZE_TTS_BROWSER_TOKEN` | unset | Required when the browser bridge listens on a non-loopback address. Enter it in the browser prompt; never put it in the URL |
+| `BREEZE_TTS_MAX_SESSIONS` | `4` | Maximum concurrent streaming sessions (1–16) |
+| `BREEZE_TTS_SESSION_MAX_CHARS` | `100000` | Maximum text length per session, in characters |
+| `BREEZE_TTS_SESSION_MAX_BYTES` | `134217728` | Maximum audio output size per session (128 MiB) |
+| `BREEZE_TTS_SESSION_IDLE_MS` | `600000` | How long an idle session stays open (10 minutes) |
+| `BREEZE_TTS_SESSION_HISTORY` | `40` | Number of finished session records to keep |
 | `BREEZE_TTS_VOICE` | `default` | Fallback saved voice for speak |
 | `BREEZE_TTS_WORK_DIR` | `./breeze-tts-work` | Where generated items are written, under a `YYYY-MM-DD` day folder; `speakScript` jobs get a subfolder with per-piece wavs, `manifest.json` and the transcript |
-| `BREEZE_TTS_SAVE_OUTPUT` | unset (batch on, streaming off) | Recognized values (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`, case-insensitive) force saving on/off on every surface. Unset, empty, or unrecognized means batch tools (`speak`, `speakScript`, `designVoice`, `breeze-speak`) save on while streaming sessions save off. When saving is off nothing is written (WAVs, transcripts, `speakScript` pieces/manifest); playback comes from memory (non-streaming) or still streams live (sessions). Per-call `saveOutput` (MCP tools) and `--no-save-output`/`--save-output` (`breeze-speak`) override it for one call |
+| `BREEZE_TTS_SAVE_OUTPUT` | unset (batch on, streaming off) | Recognized values (`1`/`true`/`yes`/`on` or `0`/`false`/`no`/`off`, case-insensitive) turn saving on or off. If unset, empty, or unrecognized, batch tools save by default and streaming sessions do not. With saving off, batch tools do not write output WAVs, transcript files, or script artifacts. Playback uses memory when enabled, and streaming sessions can still send audio to live listeners. Ephemeral after-playback uses a temporary WAV, which the server deletes after playback. Per-call `saveOutput` options and `breeze-speak` flags `--no-save-output`/`--save-output` override the setting for one call |
 | `BREEZE_TTS_PLAYER` | probe: ffplay, mpv, paplay, aplay | Audio player for playback. `/bin/true` disables sound |
 | `BREEZE_TTS_PLAYBACK_LOCK` | tmpdir socket | Path of the machine-wide playback lock
 | `BREEZE_TTS_BOOTSTRAP_VOICE` | none | WAV to seed the default voice at boot when the library lacks it (pair with the transcript row below) |
@@ -78,15 +78,15 @@ At startup the server waits for the Breeze engine (it refuses connections while 
 
 | Tool | Purpose |
 | --- | --- |
-| `speak` | Speak text aloud with voice direction. Markdown/URLs/emoji/code stripped; sentence-boundary chunking; silence between pieces; vocal-event tags like `(sigh)` supported (need cfgScale 2-3). Blocking calls hold the agent only until generation ends; clips estimated past the blocking audio budget (~45s of speech) auto-switch to background. `background: true` submits without waiting: the clip generates and plays in order after everything queued. Multi-voice scripts: `speakScript`. `saveOutput: false` (or `BREEZE_TTS_SAVE_OUTPUT=0`) writes no files and plays from memory |
+| `speak` | Speak text aloud with voice direction. Markdown/URLs/emoji/code stripped; sentence-boundary chunking; silence between pieces; vocal-event tags like `(sigh)` supported (need cfgScale 2-3). Blocking calls hold the agent only until generation ends; clips estimated past the blocking audio budget (~45s of speech) auto-switch to background. `background: true` submits without waiting: the clip generates and plays in order after everything queued. Multi-voice scripts: `speakScript`. Set `saveOutput: false` (or `BREEZE_TTS_SAVE_OUTPUT=0`) to skip saving; when playback is enabled, audio plays from memory |
 | `speakScript` | Perform a multi-voice script as one artifact: dialogue and narration with a cast of voices. Cast resolves against the library first; missing members are designed on the fly and cached for the session. `{voice:name}` marks voices, `{pause:N}` exact silence, vocal/delivery tags inline. One call, one WAV, fail-fast line attribution |
 | `speechJobs` | State of recent speech jobs (queued/generating/playing/done/error) with their saved WAV paths |
-| `startSpeechSession` | Open a process-local WebSocket session for incrementally supplied text; optional voice design/direction and local playback settings. Saves off by default (`saveOutput: true` keeps the WAV) |
-| `sendSpeechText` | Append text to a live session; completed sentences begin generating as they arrive, or `flush` forces buffered text |
-| `updateSpeechSession` | Change delivery instruction for pieces queued after the update |
-| `endSpeechSession` | Flush/end a session and return the finalized WAV path (when saving is on) and duration |
-| `cancelSpeechSession` | Interrupt current generation; retain already received audio as a partial WAV when saving is on and the audio is valid (save-off sessions discard it) |
-| `speechSessionStatus` | Poll one or recent session states, progress, and completed paths |
+| `startSpeechSession` | Start a WebSocket session in this MCP process. Set `saveOutput: true` to keep a WAV; sessions do not save by default. Local playback streams as audio arrives by default |
+| `sendSpeechText` | Add text to a live session. Completed sentences start generating as they arrive; `flush` sends any buffered text immediately |
+| `updateSpeechSession` | Change the delivery instruction for pieces queued after the update |
+| `endSpeechSession` | Flush remaining text, end the session, and return its duration and WAV path when saving is on |
+| `cancelSpeechSession` | Stop generation. If saving is on and the received audio forms a valid WAV, keep it as a partial file; otherwise discard it |
+| `speechSessionStatus` | Get a session's status, bytes received, and WAV path when available. Omit `sessionId` to list recent sessions |
 | `designVoice` | Invent a voice from a description alone, optionally save it permanently |
 | `saveVoice` | Register an existing WAV + its exact transcript as a voice (named = permanent) |
 | `listVoices` | List saved and session-cached voices |
@@ -94,78 +94,83 @@ At startup the server waits for the Breeze engine (it refuses connections while 
 
 ### Streaming session behavior
 
-Breeze's WebSocket endpoint is discovered from `GET /health` (`ws_port`); set
-`BREEZE_TTS_WS_URL` when the engine is behind a proxy or health discovery is
-unavailable. The engine must have WebSocket support enabled. The ready frame
-may label signed 16-bit little-endian PCM as either `s16le` or `pcm_s16le`; both
-are accepted and normalized by the client. Each session is
-owned by this MCP process and is closed on shutdown; it is not restored after a
-restart. Sessions expire after the idle timeout and are limited by concurrent
-session count, input characters, and output bytes. The defaults are four active
-sessions, 100,000 characters and 128 MiB per session.
+The client discovers the engine's WebSocket port from `GET /health` (`ws_port`).
+Set `BREEZE_TTS_WS_URL` if the engine is behind a proxy or health discovery is
+unavailable. The engine must support WebSockets. The ready frame can label
+signed 16-bit little-endian PCM as `s16le` or `pcm_s16le`; the client accepts
+both and normalizes them.
 
-Call `startSpeechSession`, pass incremental fragments through
-`sendSpeechText`, optionally adjust delivery with `updateSpeechSession`, then
-call `endSpeechSession` to finalize the session. Use `speechSessionStatus` to poll
-state and generated bytes; `cancelSpeechSession` stops generation. The MCP
-client receives status and the final file path (when saving is on; sessions save off by default), **not each binary audio frame**:
-standard MCP tool results do not define a live audio-chunk channel. Local
-playback streams chunks as they arrive by default; use `playbackMode: "after"`
-to wait for the completed WAV (requires saving on, since sessions default to save-off). Chunk-arrival playback requires a supported local
-player (`ffplay`, `mpv`, `paplay`, or `aplay`); otherwise the result explains that streaming playback was unavailable (and,
-when saving is on, the WAV is still saved).
+Sessions belong to this MCP process. The server closes them on shutdown and
+does not restore them after a restart. Idle sessions expire. The server limits
+concurrent sessions, input characters, and output bytes. Defaults are four
+active sessions, 100,000 characters, and 128 MiB per session.
+
+Start with `startSpeechSession`. Send fragments with `sendSpeechText`; use
+`updateSpeechSession` to change delivery, then `endSpeechSession` to finish.
+Use `speechSessionStatus` to check the state and bytes received. Use
+`cancelSpeechSession` to stop generation.
+
+MCP results carry session status and, when saving is on, the final WAV path.
+They do not carry live audio frames. By default, local playback streams chunks
+as they arrive. Set `playbackMode: "after"` to wait for the complete WAV; this requires
+saving unless `ephemeralAfterPlayback` is enabled. Chunk-by-chunk playback needs
+a supported local player (`ffplay`, `mpv`, `paplay`, or `aplay`). If no suitable
+player is available, the result says streaming playback was unavailable. The
+WAV is still saved when saving is on.
 
 ### Browser streaming playback and input
 
-MCP tool responses cannot carry live binary audio frames. For a browser UI, run
-the optional same-origin WebSocket bridge alongside the HTTP MCP transport:
+Standard MCP tool results cannot carry live audio frames. For browser playback,
+run the HTTP MCP server with the optional same-origin WebSocket bridge:
 
 ```sh
 npm run build
 node dist/src/server.js --http 8123 --browser
 ```
 
-Open `http://127.0.0.1:8123/browser`. Click Connect and Start, then send text
-fragments; received PCM plays in the page before the session ends. Delivery can
-be changed mid-session. End finalizes the WAV; Cancel stops generation while
-already received audio remains playable. A WAV lands in the MCP server's work directory only when the page's save
-checkbox is checked (sessions save off by default).
+Open `http://127.0.0.1:8123/browser`. Click Connect, then Start session. Send
+text fragments to play them as they arrive. You can change the delivery
+instruction during the session. Click End session to finish, or Cancel
+generation to stop while keeping received audio playable. The page saves a WAV
+in the MCP server's work directory only when you select **Save session WAV on
+the server**. Sessions do not save by default.
 
-Sessions keep no WAV by default — saving is off unless `saveOutput: true` is passed to `startSpeechSession`, the browser page's save checkbox is checked, or `BREEZE_TTS_SAVE_OUTPUT` is set to a recognized truthy value: streamed local playback and browser audio still work, `endSpeechSession` reports no path, and a cancelled session discards its audio instead of keeping a partial WAV. `playbackMode: "after"` normally requires the saved file, so save-off + `"after"` is rejected at session start — unless bypassed with per-call `ephemeralAfterPlayback`, the server launch flag `--ephemeral-after-playback`, or the streaming client's `--ephemeral-after-playback`, in which case each such generation is printed to the server console, played from a temporary file, and deleted afterwards.
+Streaming sessions do not save a WAV by default. To save one, pass `saveOutput: true` to `startSpeechSession`, select the browser page's save checkbox, or set `BREEZE_TTS_SAVE_OUTPUT` to a recognized truthy value. Without saving, local and browser playback still work. `endSpeechSession` normally returns no path, and cancelling discards the audio instead of keeping a partial WAV.
 
-The bridge is disabled by default and only exists in HTTP mode. It checks the
-WebSocket Origin against the HTTP Host and expects same-origin use. Keep the
-server bound to loopback for local use. Binding the browser bridge to a
-non-loopback address requires `BREEZE_TTS_BROWSER_TOKEN`; set a long random
-secret in the server environment and enter it in the page's token field. The
-token is sent in the first WebSocket message, never in the URL. The server and
-Breeze engine are otherwise unauthenticated; do not expose them to an
-untrusted network without a trusted TLS/auth reverse proxy.
+`playbackMode: "after"` requires a saved WAV, so the server rejects it when saving is off. To allow it, pass `ephemeralAfterPlayback`, start the server with `--ephemeral-after-playback`, or run the streaming client with `--ephemeral-after-playback`. When playback is enabled, the server logs the temporary WAV's path, plays it, and deletes it afterward.
+
+The bridge is off by default and only runs in HTTP mode. It accepts WebSocket
+connections only when the request Origin matches the HTTP Host. Keep the server
+bound to loopback for local use. If you bind it to another address, set
+`BREEZE_TTS_BROWSER_TOKEN` to a long random secret and enter it on the page.
+The browser sends the token in the first WebSocket message, never in the URL.
+The server and Breeze engine have no other authentication. Do not expose them
+to an untrusted network without a trusted TLS/auth reverse proxy.
 
 ### Writing an MCP streaming client
 
-A streaming client uses the normal MCP transport and calls the session tools in
-order:
+Use the normal MCP transport and call the session tools in this order:
 
-1. Call `startSpeechSession` to get a `sessionId`.
-2. Send successive text fragments with `sendSpeechText`. Use `flush: true` when
-you need a fragment spoken before a sentence boundary arrives.
-3. Optionally call `updateSpeechSession` between fragments; the new instruction
-applies to pieces queued afterward.
-4. Call `endSpeechSession` to flush the final text and get the result (a WAV path when saving is on — sessions save off by default),
-or `cancelSpeechSession` to stop. Poll `speechSessionStatus` for state and
-received audio bytes while the session is active.
+1. Start with `startSpeechSession` to get a `sessionId`.
+2. Send text fragments with `sendSpeechText`. Set `flush: true` to speak a
+   fragment before a sentence boundary arrives.
+3. To change delivery, call `updateSpeechSession` between fragments. The new
+   instruction applies to pieces queued after the update.
+4. Finish with `endSpeechSession` to flush the final text and get the result. If
+   saving is on, the result includes a WAV path. Use `cancelSpeechSession` to
+   stop instead. Poll `speechSessionStatus` for the session state and received
+   audio bytes while it is active.
 
-Tool calls are independent MCP requests: await each `sendSpeechText` call
-before sending the next fragment if the caller needs strict text ordering. A
-client should cancel any session it owns if input fails or the user interrupts,
-and should not assume a session survives an MCP server restart. The server
-limits each fragment to 50,000 characters and total session text to 100,000 by
-default; other limits are configurable in the environment table above.
+Each tool call is a separate MCP request. If text order matters, wait for each
+`sendSpeechText` call to finish before sending the next fragment. Cancel a
+session if input fails or the user interrupts. Sessions do not survive an MCP
+server restart. By default, each fragment can contain up to 50,000 characters
+and a session can contain up to 100,000 characters. The environment table lists
+other configurable limits.
 
-The repository includes a complete reference client at
+See the reference client at
 [`examples/streaming-client.ts`](examples/streaming-client.ts). From the project
-root, build the server and run:
+root, build the server, then run:
 
 ```sh
 npm install
@@ -173,24 +178,27 @@ npm run build
 npm run example:streaming -- --text "Hello from a streaming MCP client." --playback stream
 ```
 
-Piped text is sent incrementally:
+To send piped text incrementally:
 
 ```sh
 printf 'First sentence. Second sentence.\n' | npm run example:streaming
 ```
 
-For interactive use, run `npm run example:streaming` with no arguments. Enter
-text lines, use `:instruction ...` to change delivery, `:status` to inspect the
-session, `:end` to finalize, or `:cancel` to interrupt. `Ctrl-C` attempts to
-cancel the active session. `--design DESCRIPTION` creates a voice from the
-description; use `--voice ID` for a saved voice. `--no-play` skips local playback. Sessions save off by default;
-`--save-output` keeps the session WAV on the server. With `--playback after`
-(which needs a saved file), pass `--save-output`, or
-`--ephemeral-after-playback` for a temporary file (printed to the server
-console, deleted after playback) instead. `BREEZE_MCP_SERVER` can point to another built MCP server
-entrypoint; the client inherits the server's Breeze environment variables.
+Run `npm run example:streaming` with no arguments to use the client
+interactively. Enter text one line at a time. Use `:instruction ...` to change
+delivery, `:status` to check the session, `:end` to finish, or `:cancel` to
+stop. Press `Ctrl-C`; the client will try to cancel the active session.
 
-Minimal client pseudocode (using any MCP SDK):
+Use `--design DESCRIPTION` to create a voice or `--voice ID` to select a saved
+one. Add `--no-play` to disable local playback. Sessions do not save a WAV by
+default; use `--save-output` to keep one on the server. `--playback after` needs
+a saved WAV. Add `--save-output` or use `--ephemeral-after-playback` to play
+from a temporary WAV instead. When playback is enabled, the server logs the temporary file's path and
+deletes it afterward. Set `BREEZE_MCP_SERVER` to the path of another built
+MCP server entrypoint; the client inherits that server's Breeze environment
+variables.
+
+Minimal pseudocode for an MCP SDK client:
 
 ```text
 connect to the breeze-tts-mcp server
@@ -202,12 +210,12 @@ result = callTool("endSpeechSession", { sessionId })
 read the result (a WAV path only when saving was enabled); poll speechSessionStatus while generating
 ```
 
-The client can observe session progress and retrieve a finished artifact, but
-standard MCP does not currently define a streamed audio-chunk result. The WAV
-path is on the filesystem of the machine running the MCP server; a remote MCP
-client cannot assume that path is directly accessible. Local speaker playback
-is streamed by the server; callers needing live audio in their own UI need a
-host-specific adapter or a separate authenticated file/audio transport.
+Clients can track session progress and get the finished WAV when saving is on,
+but standard MCP tool results do not include streamed audio chunks. The WAV
+path points to a file on the MCP server's machine, so a remote client may not
+be able to open it. The server streams audio to local speakers. To play live
+audio in your own UI, use a host-specific adapter or a separate authenticated
+file/audio transport.
 
 ## Speaking from a shell / skills
 
@@ -218,7 +226,11 @@ without an MCP host:
 npx tsx src/cli.ts --text "Hi." --instruction "Calm and clear."
 ```
 
-`breeze-speak` keeps the batch default (saving on unless `BREEZE_TTS_SAVE_OUTPUT` is falsy): `--no-save-output` plays without writing any files; `--save-output` forces saving for one run even when `BREEZE_TTS_SAVE_OUTPUT=0` globally. CLI runs are foreground-only; background jobs live in the MCP server process and are polled with its `speechJobs` tool.
+By default, `breeze-speak` saves output unless `BREEZE_TTS_SAVE_OUTPUT` is set
+to a recognized false value. Use `--no-save-output` to play without writing
+files. Use `--save-output` to save one run even when
+`BREEZE_TTS_SAVE_OUTPUT=0`. CLI runs are foreground-only; background jobs run
+in the MCP server process and can be checked with its `speechJobs` tool.
 
 The `skill/` folder is an [Agent Skills](https://agentskills.io)-style bundle
 (`speak`) that documents when and how to use the voices — symlink it so it
