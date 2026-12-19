@@ -232,6 +232,7 @@ server.registerTool(
 							text: `Error speaking: ${job.error ?? "unknown failure"}`,
 						},
 					],
+					isError: true,
 				};
 			}
 			const direction = instruction ? `, direction "${instruction}"` : "";
@@ -254,6 +255,7 @@ server.registerTool(
 						text: `Error speaking: ${error}`,
 					},
 				],
+				isError: true,
 			};
 		}
 	},
@@ -453,6 +455,7 @@ server.registerTool(
 						text: `Error listing voices: ${error}`,
 					},
 				],
+				isError: true,
 			};
 		}
 	},
@@ -520,6 +523,7 @@ server.registerTool(
 							text: "Error: voice name can only use letters, digits, dash and underscore (max 64 chars).",
 						},
 					],
+					isError: true,
 				};
 			}
 			const content = cleanForSpeech(
@@ -589,6 +593,7 @@ server.registerTool(
 						text: `Error designing voice: ${error}`,
 					},
 				],
+				isError: true,
 			};
 		}
 	},
@@ -628,6 +633,7 @@ server.registerTool(
 							text: "Error: voice name can only use letters, digits, dash and underscore (max 64 chars).",
 						},
 					],
+					isError: true,
 				};
 			}
 			const voice = await registerVoice({ file: wavPath }, refText, name ?? "");
@@ -651,6 +657,7 @@ server.registerTool(
 						text: `Error registering voice: ${error}`,
 					},
 				],
+				isError: true,
 			};
 		}
 	},
@@ -686,6 +693,7 @@ server.registerTool(
 							text: `Error deleting voice: ${error}`,
 						},
 					],
+					isError: true,
 				};
 			}
 		},
@@ -721,6 +729,7 @@ server.registerTool(
 							text: "Speak guide unavailable — SKILL.md is not shipped with this installation. The tool descriptions carry the core contracts; the full skill lives at skill/SKILL.md in the breeze-tts-mcp repository.",
 						},
 					],
+					isError: true,
 				};
 			},
 		);
@@ -897,6 +906,7 @@ server.registerTool(
 									text: "Error: the script had no speakable text (only markdown, code or directives).",
 								},
 							],
+							isError: true,
 						};
 					}
 
@@ -943,6 +953,7 @@ server.registerTool(
 									text: `Error performing the script: ${job.error ?? "unknown failure"}`,
 								},
 							],
+							isError: true,
 						};
 					}
 					return {
@@ -962,6 +973,7 @@ server.registerTool(
 								text: `Error performing the script: ${error}`,
 							},
 						],
+						isError: true,
 					};
 				}
 			},

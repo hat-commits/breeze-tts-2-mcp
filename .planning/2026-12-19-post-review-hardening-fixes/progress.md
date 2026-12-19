@@ -44,6 +44,15 @@ Use this file as the chronological record of work performed, files changed, vali
 **Validation (all passed):**
 - `PLAYBACK_RESILIENCE_OK`, `BREEZE_WEBSOCKET_OK`, `SPEECH_SESSIONS_OK`, `LOCK_TEST_OK`, `BROWSER_BRIDGE_OK`, `SAVE_OUTPUT_OK`, `STREAMING_WAV_OK`, `MCP_SPEECH_SESSION_E2E_OK`; `npm run build` clean.
 
+
+## Phase 3 session (2026-12-19): tool error contract (`isError`) — complete
+
+**Code changes:**
+- `src/server.ts`: added `isError: true` to all 12 error returns that lacked it — `speak` (job error + catch), `listVoices` catch, `designVoice` (invalid-name + catch), `saveVoice` (invalid-name + catch), `deleteVoice` catch, `speakScript` (no-speakable-text + job error + catch), and the `speakGuide` unavailable fallback (audited error path). Message text unchanged everywhere. Session tools already had it. Total 18 `isError` sites.
+
+**Tests:**
+- `test/server-tools.test.ts` (new): spawns the real server over stdio against a controllable fake engine; asserts `isError === true` + message on every error path (incl. speakScript fail-fast unknown-cast catch) and no `isError` on success paths for all 11 tools. `SERVER_TOOLS_OK`; `MCP_SPEECH_SESSION_E2E_OK` re-verified.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -53,11 +62,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 2 complete; starting Phase 3 (isError contract) |
+| Where am I? | Phase 3 complete; starting Phase 4 (CLI cleanup) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Phase 1 decisions confirmed; Phase 2 chain hardening + listener isolation implemented and tested |
+| What have I done? | Phases 1–3 done: decisions confirmed, async chains hardened, isError contract complete |
 
 ---
 

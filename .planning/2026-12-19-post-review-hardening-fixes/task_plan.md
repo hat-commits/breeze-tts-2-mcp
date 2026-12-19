@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Phase 3: add `isError: true` to every tool error return in `src/server.ts` and cover each error path with a fake-engine server test.
+Phase 4: remove broken CLI `--background`/`--jobs`, validate numeric args fail-fast, fix literal `\n` in help; update docs.
 
 ## Current Phase
 
-Phase 3 — Tool error contract (`isError`)
+Phase 4 — CLI cleanup (drop broken job flags)
 
 ## Phases
 
@@ -38,9 +38,9 @@ Phase 3 — Tool error contract (`isError`)
 
 ### Phase 3: Tool Error Contract (`isError`)
 
-- [ ] `src/server.ts`: add `isError: true` to every error return — `speak` (job error + catch), `listVoices`, `designVoice` (incl. invalid-name early return), `saveVoice` (incl. invalid-name early return), `deleteVoice`, `speakScript` (no-speakable-text, job error, catch); audit all `registerTool` handlers for any missed error path; message text unchanged
-- [ ] Tests: fake-engine server harness (extend `test/e2e-speech-sessions.ts` pattern or new `test/server-tools.test.ts`) asserting `isError === true` on each tool's error path and absent/false on success paths
-- **Status:** in_progress
+- [x] `src/server.ts`: add `isError: true` to every error return — `speak` (job error + catch), `listVoices`, `designVoice` (incl. invalid-name early return), `saveVoice` (incl. invalid-name early return), `deleteVoice`, `speakScript` (no-speakable-text, job error, catch); audit all `registerTool` handlers for any missed error path; message text unchanged
+- [x] Tests: fake-engine server harness (extend `test/e2e-speech-sessions.ts` pattern or new `test/server-tools.test.ts`) asserting `isError === true` on each tool's error path and absent/false on success paths
+- **Status:** complete
 
 ### Phase 4: CLI Cleanup
 
@@ -48,7 +48,7 @@ Phase 3 — Tool error contract (`isError`)
 - [ ] `src/cli.ts`: numeric options reject missing/non-numeric values (`Number("") === 0` must not pass as cfgScale 0); `--voice`/`--instruction` missing values error instead of silently becoming undefined; fix the literal `\\n` printed before `directiveNote`
 - [ ] Docs references: `README.md` (`--jobs` example in the shell section) and `skill/SKILL.md:32` (`cli.js --jobs` guidance) updated to point at the MCP `speechJobs` tool/server-process jobs
 - [ ] Tests: extend the CLI scenarios in `test/save-output.test.ts` — `--background`/`--jobs` now rejected as unknown, `--cfg-scale` without a value rejected, normal flag paths unchanged
-- **Status:** pending
+- **Status:** in_progress
 
 ### Phase 5: Text Pipeline Cap
 
