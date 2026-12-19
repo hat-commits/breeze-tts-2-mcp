@@ -54,9 +54,10 @@ Streaming surfaces (must flip):
 | Decision | Rationale |
 |----------|-----------|
 | User-selected option 1 (2026-12-19): streaming off by default, batch on by default | Live sessions are ephemeral-first and produce the largest/most sensitive files; batch tools (script retakes, return paths) are artifact-first. Compatibility explicitly excluded from considerations per user direction. |
-| Proposed: valid explicit env value overrides both surfaces; unset/invalid → surface default | One env var, predictable meaning (`=1` saves everywhere, `=0` nowhere); surface defaults only fill the "env not set" case. Pending confirmation (Key Question 1). |
-| Proposed: examples client inverts to opt-in `--save-output` | It launches streaming sessions, so it follows the streaming default; `--no-save-output` for a default-off behavior is dead weight. Pending confirmation (Key Question 2). |
-| Proposed: browser checkbox unchecked by default and sends explicit true/false | The page is an explicit per-session control surface; unchecked aligning with the new default keeps UI and behavior consistent. Pending confirmation (Key Question 3). |
+| Confirmed by user (2026-12-19): valid explicit env value overrides both surfaces; unset/invalid → surface default | One env var, predictable meaning (`=1` saves everywhere, `=0` nowhere); surface defaults only fill the "env not set" case. |
+| Confirmed by user (2026-12-19): examples client inverts to opt-in `--save-output`; `--no-save-output` removed | It launches streaming sessions, so it follows the streaming default; `--no-save-output` for a default-off behavior is dead weight. |
+| Confirmed by user (2026-12-19): browser checkbox unchecked by default and sends explicit true/false (UI choice wins over env) | The page is an explicit per-session control surface; unchecked aligning with the new default keeps UI and behavior consistent. |
+| Confirmed by user (2026-12-19): `after` + default-off hits the existing rejection unless `saveOutput: true`, env explicitly on, or ephemeral bypass | No silent downgrade `after`→`stream`; previously approved ephemeral semantics reused. |
 | Reuse ephemeral bypass for `after` + default-off | Machinery and rejection already exist and were user-approved in the previous plan; only defaults/wording change. |
 
 ## Issues Encountered
@@ -64,7 +65,7 @@ Streaming surfaces (must flip):
 | Issue | Resolution |
 |-------|------------|
 | Planning recovery probe reported `PWF_PLAN_AMBIGUOUS_V1` (two completed plans exist) | Created a fresh task-specific plan via `init-session.sh` (`2026-12-19-streaming-save-off-by-default`), which sets the active-plan pointer; prior plans untouched and verified 6/6 complete via `--list`. |
-| Env-invalid fallback semantics change (today: invalid → on; proposed: invalid → surface default) | Flagged in Key Question 1 / design notes for explicit confirmation and test coverage. |
+| Env-invalid fallback semantics change (today: invalid → on; confirmed: invalid → surface default) | User confirmed Key Question 1; covered by resolver-matrix tests (batch invalid → true, streaming invalid → false). |
 
 ## Resources
 

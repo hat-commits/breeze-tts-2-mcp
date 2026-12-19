@@ -160,7 +160,7 @@ server.registerTool(
 				.boolean()
 				.optional()
 				.describe(
-					"Persist the WAV (and transcript) to the work directory. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). Set false to write nothing; playback then comes from memory and the result has no file path.",
+					"Persist the WAV (and transcript) to the work directory. Leave unset for the batch default (save on unless BREEZE_TTS_SAVE_OUTPUT is set to 0/false/no/off). Set false to write nothing; playback then comes from memory and the result has no file path.",
 				),
 		},
 	},
@@ -277,7 +277,7 @@ server.registerTool(
 	{
 		title: "Start a streaming speech session",
 		description:
-			"Open a process-local Breeze WebSocket session for incremental text and audio. Use sendSpeechText repeatedly, updateSpeechSession to change delivery, then endSpeechSession to finalize. Local playback streams as chunks arrive by default; playbackMode 'after' waits for the final WAV (requires saving, unless ephemeralAfterPlayback bypasses via a temporary file). With saveOutput off, no WAV is written and endSpeechSession reports no path. MCP clients receive status and the completed WAV path, not raw audio frames.",
+			"Open a process-local Breeze WebSocket session for incremental text and audio. Use sendSpeechText repeatedly, updateSpeechSession to change delivery, then endSpeechSession to finalize. Local playback streams as chunks arrive by default; playbackMode 'after' waits for the final WAV (requires saving, unless ephemeralAfterPlayback bypasses via a temporary file). Sessions save off by default (pass saveOutput: true or set BREEZE_TTS_SAVE_OUTPUT=1 to keep the WAV); with saving off, no WAV is written and endSpeechSession reports no path. MCP clients receive status and the completed WAV path, not raw audio frames.",
 		inputSchema: {
 			voiceId: z.string().optional().describe("Saved Breeze voice id. Omit only when designVoice is true."),
 			designVoice: z.boolean().default(false).describe("Design a voice from instruction instead of using a saved voice."),
@@ -290,7 +290,7 @@ server.registerTool(
 			splitChars: z.number().int().min(1).max(2000).optional(),
 			play: z.boolean().default(true).describe("Play generated audio on this machine."),
 			playbackMode: z.enum(["stream", "after"]).default("stream").describe("Stream local playback as PCM arrives, or wait for the final WAV. 'after' requires saving unless ephemeralAfterPlayback is set."),
-			saveOutput: z.boolean().optional().describe("Persist the session WAV to the work directory. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). Set false to retain no file; streamed playback/browser audio still works."),
+			saveOutput: z.boolean().optional().describe("Persist the session WAV to the work directory. Streaming sessions save off by default: leave unset to keep no file (a recognized BREEZE_TTS_SAVE_OUTPUT value overrides — truthy saves, falsy does not). Set true to save; streamed playback/browser audio works either way."),
 			ephemeralAfterPlayback: z.boolean().default(false).describe("Bypass the 'after' + save-off rejection: write a temporary file solely for after-playback, print the generation to the server console, play it, then delete it. Also enableable server-wide via the --ephemeral-after-playback launch flag."),
 		},
 	},
@@ -506,7 +506,7 @@ server.registerTool(
 				.boolean()
 				.optional()
 				.describe(
-					"Persist the sample WAV to the work directory. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). This never affects registering the voice itself via name.",
+					"Persist the sample WAV to the work directory. Leave unset for the batch default (save on unless BREEZE_TTS_SAVE_OUTPUT is set to 0/false/no/off). This never affects registering the voice itself via name.",
 				),
 		},
 	},
@@ -529,7 +529,7 @@ server.registerTool(
 
 			// no voice_id, no reference: the server runs voice design mode,
 			// where the instruction describes the voice to invent
-			const resolvedSaveOutput = resolveSaveOutput(saveOutput);
+			const resolvedSaveOutput = resolveSaveOutput(saveOutput, "batch");
 			const clip = await generateSpeech([content], {
 				instruction: description,
 				cfgScale: cfgScale ?? 2.5,
@@ -799,7 +799,7 @@ server.registerTool(
 						.boolean()
 						.optional()
 						.describe(
-							"Persist the joined WAV, per-piece WAVs, manifest and transcript. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). Set false to write nothing — playback is from memory and this performance cannot be retaken line-by-line.",
+							"Persist the joined WAV, per-piece WAVs, manifest and transcript. Leave unset for the batch default (save on unless BREEZE_TTS_SAVE_OUTPUT is set to 0/false/no/off). Set false to write nothing — playback is from memory and this performance cannot be retaken line-by-line.",
 						),
 				},
 			},

@@ -6,60 +6,60 @@ Change the save default by surface: streaming sessions (MCP speech sessions, bro
 
 ## Next Step
 
-Confirm the three semantics decisions in Key Questions 1–3 (env-var override behavior, examples-client flag inversion, browser checkbox semantics), then start Phase 2.
+All phases complete. Await user review (PR on request); live-engine verification when an engine is available.
 
 ## Current Phase
 
-Phase 1 — Semantics & inventory (inventory done, decisions pending)
+Complete — all phases done (implementation committed on the working branch)
 
 ## Phases
 
 ### Phase 1: Semantics & Inventory
 
 - [x] Inventory current save-default code paths post-PR #4: resolver (`src/breezeClient.ts`), session manager (`src/speechSessions.ts`), browser bridge + page (`src/browserBridge.ts`, `web/streaming.html`), examples client (`examples/streaming-client.ts`), MCP tool schemas/descriptions (`src/server.ts`), and affected tests — see findings.md
-- [ ] Confirm env-var semantics: a *valid explicitly-set* `BREEZE_TTS_SAVE_OUTPUT` (truthy or falsy) overrides both surfaces; unset/empty/invalid falls back to the surface default (batch on, streaming off) — recommended, see Key Question 1
-- [ ] Confirm examples-client flag inversion: `--save-output` becomes the opt-in; decide whether `--no-save-output` is removed or kept as an explicit false — see Key Question 2
-- [ ] Confirm browser checkbox semantics: unchecked by default; decide checked→`true` / unchecked→ explicit `false` (UI choice wins) vs unchecked→`undefined` (inherit env/surface) — see Key Question 3
-- [ ] Confirm `playbackMode: "after"` interplay: default `stream` mode is unaffected; `after` + (default-off) saving still requires `saveOutput: true`, an explicitly-on env, or the ephemeral bypass, with updated rejection wording and client-side early validation
-- **Status:** in_progress
+- [x] Confirm env-var semantics: a *valid explicitly-set* `BREEZE_TTS_SAVE_OUTPUT` (truthy or falsy) overrides both surfaces; unset/empty/invalid falls back to the surface default (batch on, streaming off) — recommended, see Key Question 1
+- [x] Confirm examples-client flag inversion: `--save-output` becomes the opt-in; decide whether `--no-save-output` is removed or kept as an explicit false — see Key Question 2
+- [x] Confirm browser checkbox semantics: unchecked by default; decide checked→`true` / unchecked→ explicit `false` (UI choice wins) vs unchecked→`undefined` (inherit env/surface) — see Key Question 3
+- [x] Confirm `playbackMode: "after"` interplay: default `stream` mode is unaffected; `after` + (default-off) saving still requires `saveOutput: true`, an explicitly-on env, or the ephemeral bypass, with updated rejection wording and client-side early validation
+- **Status:** complete
 
 ### Phase 2: Core Resolver + Session Manager Default
 
-- [ ] Refactor `src/breezeClient.ts`: split env parsing into an explicit-override probe (valid truthy/falsy value, else `undefined`) and make `saveOutputDefault()`/`resolveSaveOutput()` surface-aware (`"batch"` → on, `"streaming"` → off when no explicit env value); precedence becomes per-call > env > surface default; update comments
-- [ ] Batch callers keep the batch default with no behavior change: `generateSpeech()` internal resolution, speech-job submission in `src/speech.ts` (both paths), `designVoice` resolved value in `src/server.ts`, bootstrap via `generateSpeech`
-- [ ] `src/speechSessions.ts`: resolve session saving with the streaming surface; update the `after`+save-off rejection message to name the new default (and the `saveOutput: true` / env remedies); snapshot fields unchanged
-- **Status:** pending
+- [x] Refactor `src/breezeClient.ts`: split env parsing into an explicit-override probe (valid truthy/falsy value, else `undefined`) and make `saveOutputDefault()`/`resolveSaveOutput()` surface-aware (`"batch"` → on, `"streaming"` → off when no explicit env value); precedence becomes per-call > env > surface default; update comments
+- [x] Batch callers keep the batch default with no behavior change: `generateSpeech()` internal resolution, speech-job submission in `src/speech.ts` (both paths), `designVoice` resolved value in `src/server.ts`, bootstrap via `generateSpeech`
+- [x] `src/speechSessions.ts`: resolve session saving with the streaming surface; update the `after`+save-off rejection message to name the new default (and the `saveOutput: true` / env remedies); snapshot fields unchanged
+- **Status:** complete
 
 ### Phase 3: Streaming Surfaces (MCP, Browser, Examples Client)
 
-- [ ] `src/server.ts`: update `startSpeechSession` tool description and `saveOutput` parameter description to state the streaming default; `endSpeechSession`/`cancelSpeechSession` wording already handles save-off — verify, don't restructure
-- [ ] `web/streaming.html`: save checkbox unchecked by default with the confirmed send semantics; adjust the intro sentence about the server saving a WAV
-- [ ] `src/browserBridge.ts`: no logic change expected (pass-through already reports resolved `saveOutput`); verify `started`/`done`/`cancelled` payloads under the new default
-- [ ] `examples/streaming-client.ts`: invert save flags per Key Question 2 (opt-in `--save-output`, help text), update `startArgs` wiring and the `--playback after` early validation (now triggers on the default-off path too, suggesting `--save-output` or `--ephemeral-after-playback`); server launch `--ephemeral-after-playback` forwarding unchanged
-- **Status:** pending
+- [x] `src/server.ts`: update `startSpeechSession` tool description and `saveOutput` parameter description to state the streaming default; `endSpeechSession`/`cancelSpeechSession` wording already handles save-off — verify, don't restructure
+- [x] `web/streaming.html`: save checkbox unchecked by default with the confirmed send semantics; adjust the intro sentence about the server saving a WAV
+- [x] `src/browserBridge.ts`: no logic change expected (pass-through already reports resolved `saveOutput`); verify `started`/`done`/`cancelled` payloads under the new default
+- [x] `examples/streaming-client.ts`: invert save flags per Key Question 2 (opt-in `--save-output`, help text), update `startArgs` wiring and the `--playback after` early validation (now triggers on the default-off path too, suggesting `--save-output` or `--ephemeral-after-playback`); server launch `--ephemeral-after-playback` forwarding unchanged
+- **Status:** complete
 
 ### Phase 4: Tests
 
-- [ ] `test/save-output.test.ts`: extend the resolver matrix with surface cases (unset → batch true / streaming false; env `0` → both false; env `1` → both true; invalid env → surface default; explicit per-call wins over both) — CLI/batch scenarios unchanged as regression coverage
-- [ ] `test/speech-sessions.test.ts`: make the artifact-asserting first scenario explicitly `saveOutput: true`; add/adjust a default-omitted session asserting save-off (no file, streamed playback intact); add env `BREEZE_TTS_SAVE_OUTPUT=1` forcing a streaming session on; keep rejection/ephemeral/env-off scenarios
-- [ ] `test/browser-bridge.test.ts`: save-on scenario sends `saveOutput: true` explicitly; save-off scenario omits it (new default) and asserts `started.saveOutput === false` / `fileAvailable === false`; assert the served page's checkbox is unchecked by default
-- [ ] `test/e2e-speech-sessions.ts`: pass `--save-output` to the example client for the existing `Saved: …audio.wav` assertions (lines 78/96), and if cheap, assert the client's new default end line reports not-saved
-- [ ] Run build plus focused suites (save-output, speech-sessions, streaming-wav, browser-bridge, breeze-websocket, playback-lock, mocked session e2e) and record results in progress.md
-- **Status:** pending
+- [x] `test/save-output.test.ts`: extend the resolver matrix with surface cases (unset → batch true / streaming false; env `0` → both false; env `1` → both true; invalid env → surface default; explicit per-call wins over both) — CLI/batch scenarios unchanged as regression coverage
+- [x] `test/speech-sessions.test.ts`: make the artifact-asserting first scenario explicitly `saveOutput: true`; add/adjust a default-omitted session asserting save-off (no file, streamed playback intact); add env `BREEZE_TTS_SAVE_OUTPUT=1` forcing a streaming session on; keep rejection/ephemeral/env-off scenarios
+- [x] `test/browser-bridge.test.ts`: save-on scenario sends `saveOutput: true` explicitly; save-off scenario omits it (new default) and asserts `started.saveOutput === false` / `fileAvailable === false`; assert the served page's checkbox is unchecked by default
+- [x] `test/e2e-speech-sessions.ts`: pass `--save-output` to the example client for the existing `Saved: …audio.wav` assertions (lines 78/96), and if cheap, assert the client's new default end line reports not-saved
+- [x] Run build plus focused suites (save-output, speech-sessions, streaming-wav, browser-bridge, breeze-websocket, playback-lock, mocked session e2e) and record results in progress.md
+- **Status:** complete
 
 ### Phase 5: Documentation
 
-- [ ] README: rewrite the `BREEZE_TTS_SAVE_OUTPUT` env row (explicit values override both surfaces; unset/invalid → batch on, streaming off); update the streaming-behavior paragraph, browser-bridge section (checkbox default), examples-client section (`--save-output` opt-in; `after` needs saving or ephemeral bypass), and the `breeze-speak` note (batch default unchanged)
-- [ ] `skill/SKILL.md`: update the generated-files paragraph to distinguish streaming-session defaults from the batch tools the skill primarily uses
-- [ ] Tool descriptions not in Phase 3 (`speak`/`speakScript`/`designVoice` saveOutput help text) — verify they still read correctly under the env-override semantics; adjust wording only where the env meaning changed
-- **Status:** pending
+- [x] README: rewrite the `BREEZE_TTS_SAVE_OUTPUT` env row (explicit values override both surfaces; unset/invalid → batch on, streaming off); update the streaming-behavior paragraph, browser-bridge section (checkbox default), examples-client section (`--save-output` opt-in; `after` needs saving or ephemeral bypass), and the `breeze-speak` note (batch default unchanged)
+- [x] `skill/SKILL.md`: update the generated-files paragraph to distinguish streaming-session defaults from the batch tools the skill primarily uses
+- [x] Tool descriptions not in Phase 3 (`speak`/`speakScript`/`designVoice` saveOutput help text) — verify they still read correctly under the env-override semantics; adjust wording only where the env meaning changed
+- **Status:** complete
 
 ### Phase 6: Verification & Delivery
 
-- [ ] Audit every `resolveSaveOutput` call site and classify its surface (batch: `generateSpeech`, speech-job submits, `designVoice`; streaming: session start) — no accidental default flips outside streaming sessions
-- [ ] Final verification: `npm run build`, focused suites, mocked e2e, `npm run bundle`, `git diff --check`; record outcomes in progress.md (live-engine checks remain deferred)
-- [ ] Mark all phases complete in this plan, update the 5-question reboot check, and deliver a summary (commit/PR only on the user's go-ahead, per implementation-session instruction)
-- **Status:** pending
+- [x] Audit every `resolveSaveOutput` call site and classify its surface (batch: `generateSpeech`, speech-job submits, `designVoice`; streaming: session start) — no accidental default flips outside streaming sessions
+- [x] Final verification: `npm run build`, focused suites, mocked e2e, `npm run bundle`, `git diff --check`; record outcomes in progress.md (live-engine checks remain deferred)
+- [x] Mark all phases complete in this plan, update the 5-question reboot check, and deliver a summary (implementation committed on the working branch; PR on user request)
+- **Status:** complete
 
 ## Key Questions
 
@@ -74,8 +74,10 @@ Phase 1 — Semantics & inventory (inventory done, decisions pending)
 | Decision | Rationale |
 |----------|-----------|
 | Option 1 chosen by user (2026-12-19): streaming off by default, all other modes on by default | Live/incremental sessions are ephemeral-first and produce the largest, most sensitive files; batch tools are artifact-first (return paths, script retakes). Compatibility/breaking-change concerns explicitly excluded from the decision by the user. |
-| Proposed: valid explicit env value overrides both surfaces; unset/invalid falls back per-surface | Keeps one env var with predictable meaning (`=1` really means saving on everywhere; `=0` off everywhere) while making the *unset* case surface-aware. Pending Phase 1 confirmation. |
-| Proposed: examples client inverts to opt-in `--save-output` | The client launches streaming sessions, so it should follow the streaming default; an opt-out flag for a default-off behavior is dead weight. Pending Phase 1 confirmation. |
+| Confirmed by user (2026-12-19): valid explicit env value overrides both surfaces; unset/invalid falls back per-surface | Keeps one env var with predictable meaning (`=1` really means saving on everywhere; `=0` off everywhere) while making the *unset* case surface-aware. |
+| Confirmed by user (2026-12-19): examples client inverts to opt-in `--save-output`, `--no-save-output` removed | The client launches streaming sessions, so it should follow the streaming default; an opt-out flag for a default-off behavior is dead weight. |
+| Confirmed by user (2026-12-19): browser checkbox unchecked by default, sends explicit true/false (UI choice wins over env) | The page is an explicit per-session control surface; unchecked aligns with the new streaming default while keeping UI state truthful. |
+| Confirmed by user (2026-12-19): `after` + default-off hits the existing rejection (no silent downgrade to `stream`) unless `saveOutput: true`, env explicitly on, or ephemeral bypass | Preserves the previously approved ephemeral-bypass semantics; only the default that triggers it changes. |
 | Existing ephemeral `after` bypass machinery is reused unchanged | Rejection + `ephemeralAfterPlayback` (per-call / server launch flag / client flag) already implements the intended `after` semantics; only defaults and wording change. |
 
 ## Errors Encountered

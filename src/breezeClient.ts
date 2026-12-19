@@ -120,8 +120,8 @@ export async function generateSpeech(
 		savePieces?: boolean;
 		/**
 		 * Persist output files (joined WAV, transcript, per-piece artifacts).
-		 * Undefined inherits BREEZE_TTS_SAVE_OUTPUT (on unless set to a falsy
-		 * value); false writes nothing and leaves wavPath undefined.
+		 * Undefined uses the batch default: on unless BREEZE_TTS_SAVE_OUTPUT
+		 * is set to a falsy value; false writes nothing, wavPath undefined.
 		 */
 		saveOutput?: boolean;
 		/** light RMS matching across pieces (gain-only, capped) */
@@ -212,7 +212,7 @@ export async function generateSpeech(
 	// layout: <workDir>/<YYYY-MM-DD>/ and script jobs get a subfolder;
 	// saveOutput off writes nothing at all (joined WAV, pieces, manifest,
 	// transcript) and the caller plays the in-memory PCM instead
-	const saveOutput = resolveSaveOutput(options.saveOutput);
+	const saveOutput = resolveSaveOutput(options.saveOutput, "batch");
 	const savePieces = saveOutput && options.savePieces === true;
 	const day = new Date();
 	const dayKey = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
@@ -306,21 +306,34 @@ function resolveWorkDir(): string {
 const SAVE_OUTPUT_TRUTHY = new Set(["1", "true", "yes", "on"]);
 const SAVE_OUTPUT_FALSY = new Set(["0", "false", "no", "off"]);
 
+/** Which output surface a save decision belongs to (drives the unset-env default). */
+export type SaveSurface = "batch" | "streaming";
+
 /**
- * Global save default from BREEZE_TTS_SAVE_OUTPUT, read per call like
- * resolveWorkDir. Unset, empty, or unrecognized values mean save-on (the
- * historical behavior); 0/false/no/off disables saving output files.
+ * Explicit BREEZE_TTS_SAVE_OUTPUT override, if set to a recognized value.
+ * Unset, empty, or unrecognized values are not an override (undefined) and
+ * fall through to the surface default.
  */
-export function saveOutputDefault(): boolean {
+function saveOutputEnvOverride(): boolean | undefined {
 	const raw = process.env.BREEZE_TTS_SAVE_OUTPUT?.trim().toLowerCase();
-	if (!raw || SAVE_OUTPUT_TRUTHY.has(raw)) return true;
+	if (!raw) return undefined;
+	if (SAVE_OUTPUT_TRUTHY.has(raw)) return true;
 	if (SAVE_OUTPUT_FALSY.has(raw)) return false;
-	return true;
+	return undefined;
 }
 
-/** Per-call explicit choice wins; otherwise the global env default applies. */
-export function resolveSaveOutput(explicit?: boolean): boolean {
-	return explicit ?? saveOutputDefault();
+/**
+ * Global save default, read per call like resolveWorkDir. A recognized
+ * BREEZE_TTS_SAVE_OUTPUT value wins on every surface; otherwise batch
+ * calls save on and streaming sessions save off.
+ */
+export function saveOutputDefault(surface: SaveSurface = "batch"): boolean {
+	return saveOutputEnvOverride() ?? surface === "batch";
+}
+
+/** Per-call explicit choice wins, then the env override, then the surface default. */
+export function resolveSaveOutput(explicit?: boolean, surface: SaveSurface = "batch"): boolean {
+	return explicit ?? saveOutputDefault(surface);
 }
 
 /// --- voice lifecycle ---

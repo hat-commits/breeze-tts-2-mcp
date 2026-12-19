@@ -45,20 +45,33 @@ try {
 		else process.env.BREEZE_TTS_SAVE_OUTPUT = value;
 	};
 	setEnv(undefined);
-	assert.equal(client.saveOutputDefault(), true);
+	assert.equal(client.saveOutputDefault(), true, "unset env: batch defaults to save-on");
+	assert.equal(client.saveOutputDefault("batch"), true);
+	assert.equal(client.saveOutputDefault("streaming"), false, "unset env: streaming defaults to save-off");
 	assert.equal(client.resolveSaveOutput(), true);
+	assert.equal(client.resolveSaveOutput(undefined, "streaming"), false);
 	for (const falsy of ["0", "false", "no", "off", " FALSE ", "Off"]) {
 		setEnv(falsy);
 		assert.equal(client.saveOutputDefault(), false, `expected ${JSON.stringify(falsy)} to disable saving`);
+		assert.equal(client.saveOutputDefault("streaming"), false, "falsy env disables both surfaces");
 		assert.equal(client.resolveSaveOutput(), false);
+		assert.equal(client.resolveSaveOutput(undefined, "streaming"), false);
 		assert.equal(client.resolveSaveOutput(true), true, "explicit per-call true must win over env off");
+		assert.equal(client.resolveSaveOutput(true, "streaming"), true, "explicit per-call true must win over env off (streaming)");
 	}
-	for (const truthy of ["1", "true", "yes", "on", ""]) {
+	for (const truthy of ["1", "true", "yes", "on"]) {
 		setEnv(truthy);
 		assert.equal(client.saveOutputDefault(), true, `expected ${JSON.stringify(truthy)} to keep saving on`);
+		assert.equal(client.saveOutputDefault("streaming"), true, `expected ${JSON.stringify(truthy)} to force streaming saving on`);
+		assert.equal(client.resolveSaveOutput(false), false, "explicit per-call false must win over env on");
+		assert.equal(client.resolveSaveOutput(false, "streaming"), false, "explicit per-call false must win over env on (streaming)");
 	}
+	setEnv("");
+	assert.equal(client.saveOutputDefault(), true, "empty env falls back to the batch default");
+	assert.equal(client.saveOutputDefault("streaming"), false, "empty env falls back to the streaming default");
 	setEnv("banana");
-	assert.equal(client.saveOutputDefault(), true, "unrecognized values fall back to save-on");
+	assert.equal(client.saveOutputDefault(), true, "unrecognized values fall back to the batch default");
+	assert.equal(client.saveOutputDefault("streaming"), false, "unrecognized values fall back to the streaming default");
 	assert.equal(client.resolveSaveOutput(false), false, "explicit per-call false must win over env");
 	setEnv(undefined);
 

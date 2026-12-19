@@ -10,7 +10,7 @@
 </head>
 <body>
 <h1>Breeze TTS streaming</h1>
-<p class="muted">Text is sent incrementally to Breeze. PCM audio is streamed back to this page and played as it arrives. The MCP server also saves a complete WAV artifact unless saving is unchecked below.</p>
+<p class="muted">Text is sent incrementally to Breeze. PCM audio is streamed back to this page and played as it arrives. The MCP server saves a complete WAV artifact only when the save checkbox below is checked (sessions save off by default).</p>
 <div id="status" class="status">Disconnected</div>
 <fieldset>
 <legend>Connect and choose a voice</legend>
@@ -20,7 +20,7 @@
 <input id="voice" maxlength="64" placeholder="default">
 <label for="instruction">Delivery instruction or design description</label>
 <input id="instruction" maxlength="2000" placeholder="Warm and clear, at a relaxed pace">
-<div class="row"><label><input id="design" type="checkbox"> Design a new voice from this description</label><label><input id="save-output" type="checkbox" checked> Save session WAV on the server</label></div>
+<div class="row"><label><input id="design" type="checkbox"> Design a new voice from this description</label><label><input id="save-output" type="checkbox"> Save session WAV on the server</label></div>
 <div class="row"><button id="connect">Connect</button><button id="start" disabled>Start session</button></div>
 </fieldset>
 <fieldset>

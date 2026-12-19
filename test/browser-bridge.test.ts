@@ -11,9 +11,11 @@ const savedEnv = {
 	url: process.env.BREEZE_TTS_WS_URL,
 	workDir: process.env.BREEZE_TTS_WORK_DIR,
 	token: process.env.BREEZE_TTS_BROWSER_TOKEN,
+	saveOutput: process.env.BREEZE_TTS_SAVE_OUTPUT,
 };
 process.env.BREEZE_TTS_WORK_DIR = root;
 process.env.BREEZE_TTS_BROWSER_TOKEN = "test-browser-token-12345678901234567890";
+delete process.env.BREEZE_TTS_SAVE_OUTPUT;
 const breeze = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 await once(breeze, "listening");
 const breezeAddress = breeze.address();
@@ -56,6 +58,7 @@ try {
 	const pageText = await page.text();
 	assert.match(pageText, /Breeze TTS streaming/);
 	assert.match(pageText, /Save session WAV on the server/);
+	assert.doesNotMatch(pageText, /id="save-output" type="checkbox" checked/, "save checkbox must be unchecked by default");
 
 	async function connectClient() {
 		const socket = new WebSocket(`ws://127.0.0.1:${bridgePort}/browser-ws`, { headers: { Origin: origin } });
@@ -91,9 +94,9 @@ try {
 		return { socket, textMessages, waitFor };
 	}
 
-	// Default (save-on) browser session: live audio plus a saved artifact.
+	// Explicit save-on browser session: live audio plus a saved artifact.
 	const first = await connectClient();
-	first.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test" }));
+	first.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test", saveOutput: true }));
 	const started = await first.waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");
 	assert.equal(started.sample_rate, 24_000);
 	assert.equal(started.saveOutput, true);
@@ -110,10 +113,11 @@ try {
 	assert.equal(done.saveOutput, true);
 	first.socket.close();
 
-	// Save-off browser session: live audio still arrives, but the server
-	// retains no file and reports fileAvailable=false.
+	// Default (save-off) browser session: omitting saveOutput now saves off;
+	// live audio still arrives, but the server retains no file and reports
+	// fileAvailable=false.
 	const second = await connectClient();
-	second.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test", saveOutput: false }));
+	second.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test" }));
 	const unsavedStarted = await second.waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");
 	assert.equal(unsavedStarted.saveOutput, false);
 	second.socket.send(JSON.stringify({ type: "text", text: "Streaming without saving." }));
@@ -135,5 +139,6 @@ try {
 	if (savedEnv.url === undefined) delete process.env.BREEZE_TTS_WS_URL; else process.env.BREEZE_TTS_WS_URL = savedEnv.url;
 	if (savedEnv.workDir === undefined) delete process.env.BREEZE_TTS_WORK_DIR; else process.env.BREEZE_TTS_WORK_DIR = savedEnv.workDir;
 	if (savedEnv.token === undefined) delete process.env.BREEZE_TTS_BROWSER_TOKEN; else process.env.BREEZE_TTS_BROWSER_TOKEN = savedEnv.token;
+	if (savedEnv.saveOutput === undefined) delete process.env.BREEZE_TTS_SAVE_OUTPUT; else process.env.BREEZE_TTS_SAVE_OUTPUT = savedEnv.saveOutput;
 	await fs.rm(root, { recursive: true, force: true });
 }
