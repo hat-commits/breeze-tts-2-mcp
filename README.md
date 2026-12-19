@@ -64,6 +64,7 @@ Generic (any stdio MCP client): command `node .../dist/src/server.js`.
 | `BREEZE_TTS_SESSION_HISTORY` | `40` | Retained terminal session records |
 | `BREEZE_TTS_VOICE` | `default` | Fallback saved voice for speak |
 | `BREEZE_TTS_WORK_DIR` | `./breeze-tts-work` | Where generated items are written, under a `YYYY-MM-DD` day folder; `speakScript` jobs get a subfolder with per-piece wavs, `manifest.json` and the transcript |
+| `BREEZE_TTS_SAVE_OUTPUT` | on | Set to `0`/`false`/`no`/`off` to stop writing generated output files (WAVs, transcripts, `speakScript` pieces/manifest) to the work dir. Playback then comes from memory (non-streaming) or still streams live (sessions). Per-call `saveOutput` (MCP tools) and `--no-save-output`/`--save-output` (`breeze-speak`) override it for one call |
 | `BREEZE_TTS_PLAYER` | probe: ffplay, mpv, paplay, aplay | Audio player for playback. `/bin/true` disables sound |
 | `BREEZE_TTS_PLAYBACK_LOCK` | tmpdir socket | Path of the machine-wide playback lock
 | `BREEZE_TTS_BOOTSTRAP_VOICE` | none | WAV to seed the default voice at boot when the library lacks it (pair with the transcript row below) |
@@ -77,7 +78,7 @@ At startup the server waits for the Breeze engine (it refuses connections while 
 
 | Tool | Purpose |
 | --- | --- |
-| `speak` | Speak text aloud with voice direction. Markdown/URLs/emoji/code stripped; sentence-boundary chunking; silence between pieces; vocal-event tags like `(sigh)` supported (need cfgScale 2-3). Blocking calls hold the agent only until generation ends; clips estimated past the blocking audio budget (~45s of speech) auto-switch to background. `background: true` submits without waiting: the clip generates and plays in order after everything queued. Multi-voice scripts: `speakScript` |
+| `speak` | Speak text aloud with voice direction. Markdown/URLs/emoji/code stripped; sentence-boundary chunking; silence between pieces; vocal-event tags like `(sigh)` supported (need cfgScale 2-3). Blocking calls hold the agent only until generation ends; clips estimated past the blocking audio budget (~45s of speech) auto-switch to background. `background: true` submits without waiting: the clip generates and plays in order after everything queued. Multi-voice scripts: `speakScript`. `saveOutput: false` (or `BREEZE_TTS_SAVE_OUTPUT=0`) writes no files and plays from memory |
 | `speakScript` | Perform a multi-voice script as one artifact: dialogue and narration with a cast of voices. Cast resolves against the library first; missing members are designed on the fly and cached for the session. `{voice:name}` marks voices, `{pause:N}` exact silence, vocal/delivery tags inline. One call, one WAV, fail-fast line attribution |
 | `speechJobs` | State of recent speech jobs (queued/generating/playing/done/error) with their saved WAV paths |
 | `startSpeechSession` | Open a process-local WebSocket session for incrementally supplied text; optional voice design/direction and local playback settings |
@@ -130,6 +131,8 @@ be changed mid-session. End finalizes the WAV; Cancel stops generation while
 already received audio remains playable. The WAV is still saved in the MCP
 server's work directory.
 
+With saving off (`saveOutput: false` on `startSpeechSession`, the browser page's save checkbox unchecked, or `BREEZE_TTS_SAVE_OUTPUT=0`), sessions keep no WAV: streamed local playback and browser audio still work, `endSpeechSession` reports no path, and a cancelled session discards its audio instead of keeping a partial WAV. `playbackMode: "after"` normally requires the saved file, so save-off + `"after"` is rejected at session start — unless bypassed with per-call `ephemeralAfterPlayback`, the server launch flag `--ephemeral-after-playback`, or the streaming client's `--ephemeral-after-playback`, in which case each such generation is printed to the server console, played from a temporary file, and deleted afterwards.
+
 The bridge is disabled by default and only exists in HTTP mode. It checks the
 WebSocket Origin against the HTTP Host and expects same-origin use. Keep the
 server bound to loopback for local use. Binding the browser bridge to a
@@ -181,7 +184,9 @@ text lines, use `:instruction ...` to change delivery, `:status` to inspect the
 session, `:end` to finalize, or `:cancel` to interrupt. `Ctrl-C` attempts to
 cancel the active session. `--design DESCRIPTION` creates a voice from the
 description; use `--voice ID` for a saved voice. `--no-play` saves without
-local playback. `BREEZE_MCP_SERVER` can point to another built MCP server
+local playback. `--no-save-output` keeps the session WAV off disk entirely;
+with `--playback after` it also needs `--ephemeral-after-playback` (temporary
+file, printed to the server console, deleted after playback). `BREEZE_MCP_SERVER` can point to another built MCP server
 entrypoint; the client inherits the server's Breeze environment variables.
 
 Minimal client pseudocode (using any MCP SDK):
@@ -212,6 +217,8 @@ without an MCP host:
 npx tsx src/cli.ts --text "Hi." --instruction "Calm and clear."
 node dist/src/cli.js --jobs
 ```
+
+`--no-save-output` plays without writing any files; `--save-output` forces saving for one run even when `BREEZE_TTS_SAVE_OUTPUT=0` globally.
 
 The `skill/` folder is an [Agent Skills](https://agentskills.io)-style bundle
 (`speak`) that documents when and how to use the voices — symlink it so it

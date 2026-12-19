@@ -12,6 +12,77 @@ export interface StreamingWavOptions {
 	id?: string;
 }
 
+export interface FinalizedAudio {
+	/** Absent when the writer intentionally retained nothing (saveOutput off). */
+	wavPath?: string;
+	bytes: number;
+	audioSeconds: number;
+}
+
+/** The slice of writer behavior speech sessions rely on, file-backed or not. */
+export interface SessionAudioWriter {
+	readonly bytesWritten: number;
+	append(chunk: Buffer): Promise<void>;
+	finalize(sampleRate?: number, channels?: number): Promise<FinalizedAudio>;
+	discard(): Promise<void>;
+}
+
+/**
+ * Sink writer for sessions with saving disabled: enforces the same byte limit
+ * and incomplete-sample rules as the file writer, but retains nothing — audio
+ * still flows to live playback/browser listeners through the session manager.
+ */
+export class DiscardWavWriter implements SessionAudioWriter {
+	private readonly limit: number;
+	private byteLength = 0;
+	private finalized = false;
+	private failed?: Error;
+	private trailingByte?: Buffer;
+
+	constructor(maxBytes = 128 * 1024 * 1024) {
+		this.limit = Math.min(maxBytes, MAX_WAV_DATA_BYTES);
+	}
+
+	get bytesWritten(): number {
+		return this.byteLength;
+	}
+
+	append(chunk: Buffer): Promise<void> {
+		if (this.finalized) return Promise.reject(new Error("WAV writer is already finalized"));
+		if (this.failed) return Promise.reject(this.failed);
+		let data = chunk;
+		if (this.trailingByte) {
+			data = Buffer.concat([this.trailingByte, chunk]);
+			this.trailingByte = undefined;
+		}
+		if (data.length % 2) {
+			this.trailingByte = data.subarray(data.length - 1);
+			data = data.subarray(0, data.length - 1);
+		}
+		if (this.byteLength + data.length > this.limit) {
+			const error = new Error(`Audio output exceeded the ${this.limit}-byte session limit`);
+			this.failed = error;
+			return Promise.reject(error);
+		}
+		this.byteLength += data.length;
+		return Promise.resolve();
+	}
+
+	async finalize(sampleRate = 24_000, channels = 1): Promise<FinalizedAudio> {
+		if (this.finalized) throw new Error("WAV writer is already finalized");
+		if (this.failed) throw this.failed;
+		if (this.trailingByte) throw new Error("PCM stream ended on an incomplete 16-bit sample");
+		if (!Number.isInteger(sampleRate) || sampleRate < 1 || sampleRate > 0xffff_ffff) throw new Error("Invalid WAV sample rate");
+		if (channels !== 1) throw new Error("Only mono PCM is supported by this streaming writer");
+		this.finalized = true;
+		return { bytes: this.byteLength, audioSeconds: this.byteLength / 2 / sampleRate };
+	}
+
+	async discard(): Promise<void> {
+		this.finalized = true;
+	}
+}
+
 /** Incremental, bounded PCM writer that atomically finalizes a standard WAV file. */
 export class StreamingWavWriter {
 	readonly directory: string;

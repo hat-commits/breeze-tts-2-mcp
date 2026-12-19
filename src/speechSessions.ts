@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { StreamingWavWriter } from "./streamingWav.ts";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { DiscardWavWriter, StreamingWavWriter, type SessionAudioWriter } from "./streamingWav.ts";
+import { resolveSaveOutput } from "./breezeClient.ts";
 import { BreezeWebSocketSession, type BreezeSessionOptions, type SessionState } from "./breezeWebSocket.ts";
-import { openStreamingPlayback, playWavFile, type StreamingPlaybackSink } from "./speech.ts";
+import { openStreamingPlayback, playWavFile, queueWavFile, type StreamingPlaybackSink } from "./speech.ts";
 
 const MAX_ACTIVE = envInt("BREEZE_TTS_MAX_SESSIONS", 4, 1, 16);
 const MAX_RETAINED = envInt("BREEZE_TTS_SESSION_HISTORY", 40, 5, 200);
@@ -10,6 +14,27 @@ const MAX_AUDIO_BYTES = envInt("BREEZE_TTS_SESSION_MAX_BYTES", 128 * 1024 * 1024
 const IDLE_MS = envInt("BREEZE_TTS_SESSION_IDLE_MS", 10 * 60_000, 10_000, 24 * 60 * 60_000);
 
 type PlaybackMode = "stream" | "after";
+
+/**
+ * Server-wide bypass for the playbackMode "after" + save-off rejection,
+ * set from the server launch flag --ephemeral-after-playback. Per-session
+ * ephemeralAfterPlayback options can also enable it for one session.
+ */
+let ephemeralAfterPlaybackAllowed = false;
+export function setEphemeralAfterPlaybackAllowed(allowed: boolean): void {
+	ephemeralAfterPlaybackAllowed = allowed;
+}
+
+function ephemeralRoot(): string {
+	return path.join(os.tmpdir(), "breeze-tts-ephemeral");
+}
+
+function logEphemeralGeneration(sessionId: string, wavPath: string, bytes: number, outcome: string): void {
+	console.error(
+		`[breeze-tts] ephemeral after-playback generation: session ${sessionId}, ` +
+		`${bytes} PCM bytes, temporary file ${wavPath} ${outcome}`,
+	);
+}
 export type ManagedSessionState = "connecting" | "ready" | "generating" | "ending" | "done" | "cancelled" | "error";
 
 interface ManagedSession {
@@ -20,8 +45,11 @@ interface ManagedSession {
 	voiceId?: string;
 	play: boolean;
 	playbackMode: PlaybackMode;
+	saveOutput: boolean;
+	/** True when a temp file is written solely for after-playback (save off + bypass). */
+	ephemeral: boolean;
 	breeze: BreezeWebSocketSession;
-	writer: StreamingWavWriter;
+	writer: SessionAudioWriter;
 	sampleRate: number;
 	format?: string;
 	textChars: number;
@@ -48,6 +76,8 @@ export interface SessionSnapshot {
 	voiceId?: string;
 	play: boolean;
 	playbackMode: PlaybackMode;
+	saveOutput: boolean;
+	ephemeralAfterPlayback: boolean;
 	sampleRate: number;
 	format?: string;
 	textChars: number;
@@ -63,6 +93,15 @@ export interface SessionSnapshot {
 export interface StartSessionOptions extends BreezeSessionOptions {
 	play?: boolean;
 	playbackMode?: PlaybackMode;
+	/** Persist the session WAV. Undefined inherits BREEZE_TTS_SAVE_OUTPUT. */
+	saveOutput?: boolean;
+	/**
+	 * Allow playbackMode "after" while saveOutput is off: audio is written to
+	 * an ephemeral temp file, played, then deleted (each such generation is
+	 * printed to the console). Without this (or the server-wide
+	 * --ephemeral-after-playback launch flag) the combination is rejected.
+	 */
+	ephemeralAfterPlayback?: boolean;
 }
 
 const sessions = new Map<string, ManagedSession>();
@@ -72,17 +111,33 @@ export async function startSpeechSession(options: StartSessionOptions = {}): Pro
 	pruneHistory();
 	const active = [...sessions.values()].filter((session) => isActive(session.state)).length;
 	if (active + pendingStarts >= MAX_ACTIVE) throw new Error(`At most ${MAX_ACTIVE} speech sessions may be active at once`);
+	const saveOutput = resolveSaveOutput(options.saveOutput);
+	const playbackMode = options.playbackMode ?? "stream";
+	const ephemeralBypass = options.ephemeralAfterPlayback === true || ephemeralAfterPlaybackAllowed;
+	const ephemeral = !saveOutput && playbackMode === "after" && ephemeralBypass;
+	if (!saveOutput && playbackMode === "after" && !ephemeral) {
+		throw new Error(
+			"playbackMode 'after' requires a saved WAV file, but saving is disabled for this session " +
+			"(BREEZE_TTS_SAVE_OUTPUT=0 / saveOutput=false). Use playbackMode 'stream', enable saving, or " +
+			"bypass with ephemeralAfterPlayback (streaming client: --ephemeral-after-playback; server: " +
+			"launch with --ephemeral-after-playback) to play from a temporary file deleted after playback.",
+		);
+	}
 	pendingStarts += 1;
 	const id = randomUUID();
-	let writer: StreamingWavWriter | undefined;
+	let writer: SessionAudioWriter | undefined;
 	let breeze: BreezeWebSocketSession | undefined;
 	try {
-		writer = await StreamingWavWriter.create({ id, maxBytes: MAX_AUDIO_BYTES });
+		writer = saveOutput
+			? await StreamingWavWriter.create({ id, maxBytes: MAX_AUDIO_BYTES })
+			: ephemeral
+				? await StreamingWavWriter.create({ workDir: ephemeralRoot(), id, maxBytes: MAX_AUDIO_BYTES })
+				: new DiscardWavWriter(MAX_AUDIO_BYTES);
 		breeze = await BreezeWebSocketSession.connect();
 		const now = Date.now();
 		const record: ManagedSession = {
 			id, createdAt: now, updatedAt: now, state: "ready", voiceId: options.voiceId,
-			play: options.play ?? true, playbackMode: options.playbackMode ?? "stream",
+			play: options.play ?? true, playbackMode, saveOutput, ephemeral,
 			breeze, writer, sampleRate: breeze.sampleRate ?? 24_000, format: breeze.format,
 			textChars: 0, bytesReceived: 0, queued: false, audioListeners: new Set(),
 			ioChain: Promise.resolve(), commandChain: Promise.resolve(),
@@ -155,13 +210,36 @@ export async function endSpeechSession(id: string, finalText?: string): Promise<
 		const result = await record.writer.finalize(record.sampleRate);
 		record.wavPath = result.wavPath;
 		record.audioSeconds = result.audioSeconds;
+		if (record.ephemeral && result.wavPath) {
+			logEphemeralGeneration(
+				record.id,
+				result.wavPath,
+				result.bytes,
+				"(temporary file written only for after-playback; deleted when playback finishes)",
+			);
+		}
 		if (record.play && record.playbackMode === "stream" && record.playback) {
 			await record.playback.end();
 			record.playbackNote = record.playback.available
 				? `Streamed locally through ${record.playback.playerName}.`
-				: `Live player unavailable${record.playback.playerName ? ` (${record.playback.playerName} does not accept raw PCM)` : ""}; saved WAV is ready.`;
+				: `Live player unavailable${record.playback.playerName ? ` (${record.playback.playerName} does not accept raw PCM)` : ""}; ${result.wavPath ? "saved WAV is ready." : "the audio was not saved."}`;
 		} else if (record.play && record.playbackMode === "after") {
-			record.playbackNote = await playWavFile(record.wavPath);
+			if (!result.wavPath) {
+				// Unreachable given the start-time rejection, kept as a guard.
+				record.playbackNote = "Playback skipped: no saved or ephemeral file is available.";
+			} else if (record.ephemeral) {
+				const ephemeralPath = result.wavPath;
+				const queued = await queueWavFile(ephemeralPath);
+				record.playbackNote = `${queued.message} (ephemeral temporary file; deleted after playback)`;
+				void queued.lifecycle
+					.then(async () => {
+						await fs.rm(path.dirname(ephemeralPath), { recursive: true, force: true });
+						record.wavPath = undefined;
+					})
+					.catch((error) => console.error(`[breeze-tts] ephemeral cleanup failed for ${ephemeralPath}: ${error}`));
+			} else {
+				record.playbackNote = await playWavFile(result.wavPath);
+			}
 		} else {
 			record.playbackNote = "Local playback disabled.";
 		}
@@ -185,14 +263,22 @@ export async function cancelSpeechSession(id: string): Promise<SessionSnapshot> 
 	await record.ioChain;
 	if (record.writer.bytesWritten > 0) {
 		const output = await record.writer.finalize(record.sampleRate);
-		record.wavPath = output.wavPath;
 		record.audioSeconds = output.audioSeconds;
+		if (record.ephemeral && output.wavPath) {
+			// No after-playback on cancel: the temp file goes away immediately.
+			logEphemeralGeneration(record.id, output.wavPath, output.bytes, "(session cancelled; temporary file deleted)");
+			await fs.rm(path.dirname(output.wavPath), { recursive: true, force: true });
+		} else {
+			record.wavPath = output.wavPath;
+		}
 	} else {
 		await record.writer.discard();
 	}
 	if (record.playback) await record.playback.end();
 	record.state = "cancelled";
-	record.playbackNote = "Session cancelled; already received audio was retained.";
+	record.playbackNote = record.saveOutput
+		? "Session cancelled; already received audio was retained."
+		: "Session cancelled; received audio was discarded (not saved).";
 	touch(record);
 	return snapshot(record);
 }
@@ -274,6 +360,7 @@ function snapshot(record: ManagedSession): SessionSnapshot {
 		createdAt: new Date(record.createdAt).toISOString(), updatedAt: new Date(record.updatedAt).toISOString(),
 		...(record.voiceId ? { voiceId: record.voiceId } : {}),
 		play: record.play, playbackMode: record.playbackMode,
+		saveOutput: record.saveOutput, ephemeralAfterPlayback: record.ephemeral,
 		sampleRate: record.sampleRate,
 		...(record.format ? { format: record.format } : {}),
 		textChars: record.textChars, bytesReceived: record.bytesReceived,

@@ -62,6 +62,8 @@ The toggle suppresses **all** work-dir outputs: joined WAV, per-piece WAVs, `man
 
 Recommendation: **SAVE_OUTPUT triplet** (`BREEZE_TTS_SAVE_OUTPUT=0`, `saveOutput: false`, `breeze-speak --no-save-output`). Fallback if the user prefers brevity: `save` per-call (mirrors `play`) — but `save` collides conceptually with `designVoice`'s `name` (“save the voice”) and the `saveVoice` tool, so `saveOutput` is safer. Avoid a negative env name (`..._NO_SAVE=1`): precedence with per-call booleans becomes confusing.
 
+**User decision (2026-12-19): SAVE_OUTPUT triplet approved** — `BREEZE_TTS_SAVE_OUTPUT`, per-call `saveOutput`, CLI `--no-save-output` / `--save-output`.
+
 ## Technical Decisions
 
 | Decision | Rationale |
@@ -76,9 +78,9 @@ Recommendation: **SAVE_OUTPUT triplet** (`BREEZE_TTS_SAVE_OUTPUT=0`, `saveOutput
 
 | Issue | Resolution |
 |-------|------------|
-| Non-streaming playback (`queueWavFile`) requires a file path | Phase 2 adds in-memory PCM playback via the existing `openStreamingPlayback` machinery; fallback behavior for file-only players is a Phase 1 decision. |
-| Session `playbackMode: "after"` requires the finalized file | Phase 1 decision (reject / downgrade to stream / ephemeral temp); Phase 4 implements it. |
-| Result handlers treat missing `wavPath` as an error (`speak`, `speakScript`, CLI) | Phase 3 reworks these to distinguish “failed” from “succeeded, not saved”. |
+| Non-streaming playback (`queueWavFile`) requires a file path | Resolved in Phase 2: `queuePcmPlayback()` in `src/speech.ts` pipes PCM via `openStreamingPlayback`; file-only/custom players get an explicit skipped-playback note. |
+| Session `playbackMode: "after"` requires the finalized file | Resolved at Phase 1 (user decision): reject at start unless bypassed (per-call `ephemeralAfterPlayback`, server `--ephemeral-after-playback`, or streaming-client `--ephemeral-after-playback`); on bypass an ephemeral temp file is printed to the console, played, then deleted. Implemented in Phase 4. |
+| Result handlers treat missing `wavPath` as an error (`speak`, `speakScript`, CLI) | Resolved in Phase 3: handlers distinguish error vs save-off success via resolved `saveOutput` + `savedNote()`; CLI prints “Not saved (saveOutput is off).” |
 
 ## Resources
 

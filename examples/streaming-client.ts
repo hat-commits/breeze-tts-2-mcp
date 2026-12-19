@@ -31,6 +31,8 @@ const parsed = parseArgs({
 		design: { type: "string" },
 		playback: { type: "string", default: "stream" },
 		"no-play": { type: "boolean", default: false },
+		"no-save-output": { type: "boolean", default: false },
+		"ephemeral-after-playback": { type: "boolean", default: false },
 		seed: { type: "string" },
 		help: { type: "boolean", short: "h", default: false },
 	},
@@ -47,6 +49,9 @@ Options:
       --design DESCRIPTION    Design a voice from this description
       --playback MODE          Local playback: stream (default) or after
       --no-play                Save audio without local playback
+      --no-save-output         Do not save the session WAV on the server
+      --ephemeral-after-playback
+                               With --playback after + --no-save-output: bypass the rejection via a temporary file (printed to the server console, deleted after playback)
       --seed INTEGER           Reproducible generation seed
       --help                   Show this help
 
@@ -64,11 +69,14 @@ if (args.playback !== "stream" && args.playback !== "after") {
 	throw new Error("--playback must be 'stream' or 'after'");
 }
 if (args.design && args.voice) throw new Error("--design cannot be combined with --voice");
+if (args["no-save-output"] && args.playback === "after" && !args["ephemeral-after-playback"]) {
+	throw new Error("--playback after requires a saved WAV; with --no-save-output pass --ephemeral-after-playback to use a temporary file deleted after playback, or use --playback stream");
+}
 
 const client = new Client({ name: "breeze-streaming-example", version: "1.0.0" });
 const transport = new StdioClientTransport({
 	command: process.execPath,
-	args: [serverPath],
+	args: [serverPath, ...(args["ephemeral-after-playback"] ? ["--ephemeral-after-playback"] : [])],
 	cwd: repoRoot,
 	env: process.env as Record<string, string>,
 });
@@ -107,6 +115,8 @@ async function main(): Promise<void> {
 		play: !args["no-play"],
 		playbackMode: args.playback,
 	};
+	if (args["no-save-output"]) startArgs.saveOutput = false;
+	if (args["ephemeral-after-playback"]) startArgs.ephemeralAfterPlayback = true;
 	if (args.design) {
 		startArgs.designVoice = true;
 		startArgs.instruction = args.instruction ?? args.design;

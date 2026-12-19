@@ -24,7 +24,7 @@ import { promisify } from "node:util";
 import type { Writable } from "node:stream";
 
 import { type SpeechPiece } from "./breezeClient.ts";
-import { generateSpeech } from "./breezeClient.ts";
+import { generateSpeech, resolveSaveOutput, SAMPLE_RATE } from "./breezeClient.ts";
 import {
 	parseDirectives,
 	summarizeDirectiveReport,
@@ -208,6 +208,53 @@ export async function playWavFile(wavPath: string): Promise<string> {
 	return message;
 }
 
+/**
+ * Queue already-generated PCM for playback without any file on disk — the
+ * save-off counterpart to queueWavFile. Reuses the raw-PCM player support;
+ * a player that only accepts file paths gets an explicit skipped note
+ * (there is deliberately no file to fall back to when saving is off).
+ * Returns immediately; the audio plays in FIFO order via openStreamingPlayback.
+ */
+export async function queuePcmPlayback(
+	pcm: Buffer,
+	sampleRate = SAMPLE_RATE,
+): Promise<QueuedPlayback> {
+	const player = await findPlayer();
+	if (!player) {
+		return {
+			message: `Playback skipped: no audio player found (tried ${PLAYER_FALLBACKS.join(", ")}). Set BREEZE_TTS_PLAYER to one. The clip was not saved.`,
+			lifecycle: Promise.resolve(),
+		};
+	}
+	if (!rawPlayerArgs(player, sampleRate)) {
+		return {
+			message: `Playback skipped: ${path.basename(player)} does not accept raw PCM, and saving is disabled for this clip so there is no file to play.`,
+			lifecycle: Promise.resolve(),
+		};
+	}
+	const lifecycle = (async () => {
+		const sink = await openStreamingPlayback(sampleRate);
+		if (!sink.available) return;
+		await sink.write(pcm);
+		await sink.end();
+	})().catch((error) => log("in-memory playback failed:", error));
+	log("queued in-memory PCM playback", `${pcm.length} bytes`);
+	return {
+		message: `Queued for playback through the local speakers via ${path.basename(player)} (in-memory; not saved).`,
+		lifecycle,
+	};
+}
+
+/** Fire-and-forget in-memory playback for callers that only want the message. */
+export async function playPcmBuffer(
+	pcm: Buffer,
+	sampleRate = SAMPLE_RATE,
+): Promise<string> {
+	const { message, lifecycle } = await queuePcmPlayback(pcm, sampleRate);
+	void lifecycle.catch(() => {});
+	return message;
+}
+
 export interface StreamingPlaybackSink {
 	available: boolean;
 	playerName?: string;
@@ -344,6 +391,8 @@ export interface SpeechJob {
 		pauseMs: number;
 	};
 	play: boolean;
+	/** Resolved at submit time (per-call > BREEZE_TTS_SAVE_OUTPUT > on). */
+	saveOutput: boolean;
 	background: boolean;
 	createdAt: number;
 	status: JobStatus;
@@ -372,6 +421,8 @@ export interface SpeechRequest {
 	seed?: number;
 	play?: boolean;
 	background?: boolean;
+	/** Save output files for this call. Undefined inherits BREEZE_TTS_SAVE_OUTPUT. */
+	saveOutput?: boolean;
 }
 
 const JOB_HISTORY_LIMIT = 30;
@@ -435,6 +486,7 @@ function submitSpeechJob(request: SpeechRequest): SpeechJob {
 			pauseMs,
 		},
 		play: request.play ?? true,
+		saveOutput: resolveSaveOutput(request.saveOutput),
 		background: request.background ?? false,
 		createdAt: Date.now(),
 		status: "queued",
@@ -466,6 +518,8 @@ function submitSpeechJob(request: SpeechRequest): SpeechJob {
 		pauseMs: number;
 	};
 	play?: boolean;
+	/** Save output files for this call. Undefined inherits BREEZE_TTS_SAVE_OUTPUT. */
+	saveOutput?: boolean;
 	/** per-piece voice labels for filenames and the manifest */
 	pieceLabels?: string[];
 	/** the input transcript, saved alongside the output */
@@ -489,6 +543,7 @@ function submitPiecesJob(submission: PiecesSubmission): SpeechJob {
 			: {}),
 		params: submission.params,
 		play: submission.play ?? true,
+		saveOutput: resolveSaveOutput(submission.saveOutput),
 		...(submission.pieceLabels ? { pieceLabels: submission.pieceLabels } : {}),
 		...(submission.transcript !== undefined ? { transcript: submission.transcript } : {}),
 		...(submission.savePieces !== undefined ? { savePieces: submission.savePieces } : {}),
@@ -545,6 +600,7 @@ async function runJob(job: SpeechJob): Promise<void> {
 			pauseMs: job.params.pauseMs,
 			trailingPauseMs: job.trailingPauseMs,
 			fileStem: job.fileStem,
+			saveOutput: job.saveOutput,
 			savePieces: job.savePieces,
 			normalizePieces: job.normalizePieces,
 			pieceLabels: job.pieceLabels,
@@ -557,7 +613,10 @@ async function runJob(job: SpeechJob): Promise<void> {
 		// speechJobs can then report the truth instead of a queue promise
 		let queued: QueuedPlayback;
 		if (job.play) {
-			queued = await queueWavFile(clip.wavPath);
+			// saved clips play from their file; unsaved clips pipe PCM from memory
+			queued = clip.wavPath
+				? await queueWavFile(clip.wavPath)
+				: await queuePcmPlayback(clip.pcm);
 		} else {
 			queued = {
 				message: "Playback was skipped for this call.",
@@ -630,7 +689,9 @@ export function describeSpeechJobs(): string {
 			const clip =
 				j.wavPath && j.audioSeconds
 					? ` → ${j.audioSeconds}s: ${j.wavPath}`
-					: "";
+					: j.saveOutput === false
+						? " (not saved)"
+						: "";
 			return `- [${j.id}] ${status} (${age}s ago, ${j.pieces.length} pieces, voice "${j.params.voiceId ?? "default"}"${j.background ? ", background" : ""})${clip}`;
 		})
 		.join("\n");

@@ -21,12 +21,14 @@ import {
 	listVoiceEntries,
 	pcmToWav,
 	registerVoice,
+	resolveSaveOutput,
 	VOICE_NAME_RE,
 	type SpeechPiece,
 	type VoiceEntry,
 } from "./breezeClient.ts";
 import {
 	describeSpeechJobs,
+	playPcmBuffer,
 	playWavFile,
 	speakText,
 	submitScriptPieces,
@@ -47,12 +49,19 @@ import {
 	listSpeechSessions,
 	sendSpeechText,
 	startSpeechSession,
+	setEphemeralAfterPlaybackAllowed,
 	updateSpeechInstruction,
 	shutdownSpeechSessions,
 } from "./speechSessions.ts";
 
 function log(...parts: unknown[]): void {
 	console.error("[breeze-tts-mcp]", ...parts);
+}
+
+/** Result-line fragment for the save-on/save-off outcomes. */
+function savedNote(wavPath: string | undefined, saveOutput: boolean): string {
+	if (wavPath) return `Saved: ${wavPath}`;
+	return saveOutput ? "no audio was saved" : "Not saved (saveOutput is off).";
 }
 
 /// --- MCP server ---
@@ -73,7 +82,7 @@ server.registerTool(
 	{
 		title: "Speak aloud",
 		description:
-			"Speaks text aloud on this machine and saves the clip as a WAV (path in the result). " +
+			"Speaks text aloud on this machine and saves the clip as a WAV (path in the result), unless saving is disabled (saveOutput=false or BREEZE_TTS_SAVE_OUTPUT=0) — then nothing is written and playback comes from memory. " +
 			"Transcripts should be plain speech text — markdown, URLs and emoji are stripped automatically, and code blocks are skipped entirely rather than read aloud. " +
 			"Blocking calls hold the agent until generation ends and the clip is queued; playback then continues independently, and clips estimated past ~45s of speech auto-switch to background jobs (poll speechJobs). " +
 			"Inline grammars inside the text: vocal events (sigh), (gasp) …, delivery shifts (whispering) … (return to normal) — free-form, stronger with higher cfgScale — and {pause:N} for exact seconds of silence at a piece boundary. " +
@@ -147,6 +156,12 @@ server.registerTool(
 				.describe(
 					"Submit only and return immediately: the clip generates in the background and plays back in submission order, including the inter-clip silence. Use speechJobs to check progress. Clips estimated beyond the blocking audio budget (~45s of audio) are auto-submitted this way even without this flag.",
 				),
+			saveOutput: z
+				.boolean()
+				.optional()
+				.describe(
+					"Persist the WAV (and transcript) to the work directory. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). Set false to write nothing; playback then comes from memory and the result has no file path.",
+				),
 		},
 	},
 	async ({
@@ -160,6 +175,7 @@ server.registerTool(
 		seed,
 		play,
 		background,
+		saveOutput,
 	}) => {
 		const request = {
 			text,
@@ -172,6 +188,7 @@ server.registerTool(
 			seed,
 			play,
 			background,
+			saveOutput,
 		};
 		// auto-background: when the clip is too long to block on safely, degrade
 		// to a background submission rather than racing the client's request
@@ -207,7 +224,7 @@ server.registerTool(
 		}
 		try {
 			const job = await speakText(request);
-			if (job.status === "error" || !job.wavPath) {
+			if (job.status === "error" || (job.saveOutput && !job.wavPath)) {
 				return {
 					content: [
 						{
@@ -224,7 +241,7 @@ server.registerTool(
 				content: [
 					{
 						type: "text" as const,
-						text: `Spoke ${job.audioSeconds}s of audio${piecesNote} with voice "${voiceId ?? "default"}"${direction}.\nSaved: ${job.wavPath}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\n${job.directiveNote}` : ""}`,
+						text: `Spoke ${job.audioSeconds}s of audio${piecesNote} with voice "${voiceId ?? "default"}"${direction}.\n${savedNote(job.wavPath, job.saveOutput)}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\n${job.directiveNote}` : ""}`,
 					},
 				],
 			};
@@ -247,7 +264,7 @@ server.registerTool(
 	{
 		title: "Check speech jobs",
 		description:
-			"Check the state of recent speech jobs (queued/generating/playing/done/error), including background submissions, with their saved WAV paths. The server keeps the last 30 jobs and evicts the oldest finished ones when it is full; this reports the newest 8, newest first, one line per job.",
+			"Check the state of recent speech jobs (queued/generating/playing/done/error), including background submissions, with their saved WAV paths (jobs generated with saving off are marked \"(not saved)\"). The server keeps the last 30 jobs and evicts the oldest finished ones when it is full; this reports the newest 8, newest first, one line per job.",
 		inputSchema: {},
 	},
 	async () => ({
@@ -260,7 +277,7 @@ server.registerTool(
 	{
 		title: "Start a streaming speech session",
 		description:
-			"Open a process-local Breeze WebSocket session for incremental text and audio. Use sendSpeechText repeatedly, updateSpeechSession to change delivery, then endSpeechSession to finalize. Local playback streams as chunks arrive by default; playbackMode 'after' waits for the final WAV. MCP clients receive status and the completed WAV path, not raw audio frames.",
+			"Open a process-local Breeze WebSocket session for incremental text and audio. Use sendSpeechText repeatedly, updateSpeechSession to change delivery, then endSpeechSession to finalize. Local playback streams as chunks arrive by default; playbackMode 'after' waits for the final WAV (requires saving, unless ephemeralAfterPlayback bypasses via a temporary file). With saveOutput off, no WAV is written and endSpeechSession reports no path. MCP clients receive status and the completed WAV path, not raw audio frames.",
 		inputSchema: {
 			voiceId: z.string().optional().describe("Saved Breeze voice id. Omit only when designVoice is true."),
 			designVoice: z.boolean().default(false).describe("Design a voice from instruction instead of using a saved voice."),
@@ -272,16 +289,18 @@ server.registerTool(
 			topK: z.number().int().min(1).max(100).optional(),
 			splitChars: z.number().int().min(1).max(2000).optional(),
 			play: z.boolean().default(true).describe("Play generated audio on this machine."),
-			playbackMode: z.enum(["stream", "after"]).default("stream").describe("Stream local playback as PCM arrives, or wait for the final WAV."),
+			playbackMode: z.enum(["stream", "after"]).default("stream").describe("Stream local playback as PCM arrives, or wait for the final WAV. 'after' requires saving unless ephemeralAfterPlayback is set."),
+			saveOutput: z.boolean().optional().describe("Persist the session WAV to the work directory. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). Set false to retain no file; streamed playback/browser audio still works."),
+			ephemeralAfterPlayback: z.boolean().default(false).describe("Bypass the 'after' + save-off rejection: write a temporary file solely for after-playback, print the generation to the server console, play it, then delete it. Also enableable server-wide via the --ephemeral-after-playback launch flag."),
 		},
 	},
-	async ({ voiceId, designVoice, instruction, refText, cfgScale, seed, temperature, topK, splitChars, play, playbackMode }) => {
+	async ({ voiceId, designVoice, instruction, refText, cfgScale, seed, temperature, topK, splitChars, play, playbackMode, saveOutput, ephemeralAfterPlayback }) => {
 		try {
 			if (designVoice && !instruction) throw new Error("designVoice requires an instruction describing the voice");
 			if (designVoice && voiceId) throw new Error("Omit voiceId when designVoice is true");
 			const session = await startSpeechSession({
 				voiceId: designVoice ? undefined : (voiceId ?? BREEZE_TTS_VOICE),
-				instruction, refText, cfgScale, seed, temperature, topK, splitChars, play, playbackMode,
+				instruction, refText, cfgScale, seed, temperature, topK, splitChars, play, playbackMode, saveOutput, ephemeralAfterPlayback,
 			});
 			return { content: [{ type: "text" as const, text: `Speech session ${session.id} is ${session.state}. Send text with sendSpeechText, then call endSpeechSession. Default local playback streams as chunks arrive.` }] };
 		} catch (error) {
@@ -332,13 +351,16 @@ server.registerTool(
 	"endSpeechSession",
 	{
 		title: "Finish a speech session",
-		description: "Send any final text, flush buffered speech, wait for completion, and finalize the session WAV. This returns the saved file path and actual duration; use speechSessionStatus for progress before ending.",
+		description: "Send any final text, flush buffered speech, wait for completion, and finalize the session. This returns the actual duration and, when saving is on, the saved WAV path (otherwise a not-saved note); use speechSessionStatus for progress before ending.",
 		inputSchema: { sessionId: z.string().uuid(), finalText: z.string().max(50000).optional() },
 	},
 	async ({ sessionId, finalText }) => {
 		try {
 			const session = await endSpeechSession(sessionId, finalText);
-			return { content: [{ type: "text" as const, text: `Speech session ${session.id} ${session.state}. Duration: ${session.audioSeconds ?? 0}s. Saved: ${session.wavPath ?? "no audio"}. ${session.playbackNote ?? ""}` }] };
+			const saved = session.wavPath
+				? (session.ephemeralAfterPlayback ? `Played from an ephemeral temporary file (deleted after playback).` : `Saved: ${session.wavPath}`)
+				: savedNote(undefined, session.saveOutput);
+			return { content: [{ type: "text" as const, text: `Speech session ${session.id} ${session.state}. Duration: ${session.audioSeconds ?? 0}s. ${saved}. ${session.playbackNote ?? ""}` }] };
 		} catch (error) {
 			return { content: [{ type: "text" as const, text: `Error ending speech session: ${error}` }], isError: true };
 		}
@@ -349,13 +371,18 @@ server.registerTool(
 	"cancelSpeechSession",
 	{
 		title: "Cancel a speech session",
-		description: "Interrupt Breeze generation and discard buffered text. Audio already received is saved as a partial WAV when valid.",
+		description: "Interrupt Breeze generation and discard buffered text. When saving is on, audio already received is saved as a partial WAV when valid; when saveOutput is off it is discarded.",
 		inputSchema: { sessionId: z.string().uuid() },
 	},
 	async ({ sessionId }) => {
 		try {
 			const session = await cancelSpeechSession(sessionId);
-			return { content: [{ type: "text" as const, text: `Speech session ${session.id} is ${session.state}.${session.wavPath ? ` Partial audio saved: ${session.wavPath}` : " No audio was generated."}` }] };
+			const detail = session.wavPath
+				? ` Partial audio saved: ${session.wavPath}`
+				: session.saveOutput
+					? " No audio was generated."
+					: " Received audio was discarded (not saved).";
+			return { content: [{ type: "text" as const, text: `Speech session ${session.id} is ${session.state}.${detail}` }] };
 		} catch (error) {
 			return { content: [{ type: "text" as const, text: `Error cancelling speech session: ${error}` }], isError: true };
 		}
@@ -456,7 +483,7 @@ server.registerTool(
 				.string()
 				.optional()
 				.describe(
-					"Name to save the designed voice under permanently (letters, digits, dash, underscore; max 64 chars). Omit to only hear the sample without saving anything.",
+					"Name to save the designed voice under permanently (letters, digits, dash, underscore; max 64 chars). Omit to only hear the sample without saving anything. (saveOutput only controls the sample WAV file — it never affects voice registration.)",
 				),
 			cfgScale: z
 				.number()
@@ -475,9 +502,15 @@ server.registerTool(
 				.boolean()
 				.default(true)
 				.describe("Play the designed sample on the local speakers."),
+			saveOutput: z
+				.boolean()
+				.optional()
+				.describe(
+					"Persist the sample WAV to the work directory. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). This never affects registering the voice itself via name.",
+				),
 		},
 	},
-	async ({ description, text, name, cfgScale, seed, play }) => {
+	async ({ description, text, name, cfgScale, seed, play, saveOutput }) => {
 		try {
 			if (name && !VOICE_NAME_RE.test(name)) {
 				return {
@@ -496,6 +529,7 @@ server.registerTool(
 
 			// no voice_id, no reference: the server runs voice design mode,
 			// where the instruction describes the voice to invent
+			const resolvedSaveOutput = resolveSaveOutput(saveOutput);
 			const clip = await generateSpeech([content], {
 				instruction: description,
 				cfgScale: cfgScale ?? 2.5,
@@ -503,6 +537,7 @@ server.registerTool(
 				pauseMs: 400,
 				fileStem: "design",
 				design: true,
+				saveOutput: resolvedSaveOutput,
 			});
 
 			const notes: string[] = [];
@@ -530,14 +565,18 @@ server.registerTool(
 			if (play === false) {
 				notes.push("Playback was skipped for this call.");
 			} else {
-				notes.push(await playWavFile(clip.wavPath));
+				notes.push(
+					clip.wavPath
+						? await playWavFile(clip.wavPath)
+						: await playPcmBuffer(clip.pcm),
+				);
 			}
 
 			return {
 				content: [
 					{
 						type: "text" as const,
-						text: `Designed a ${clip.audioSeconds}s sample voice from "${description}".\nSaved: ${clip.wavPath}\n${notes.join(" ")}`,
+						text: `Designed a ${clip.audioSeconds}s sample voice from "${description}".\n${savedNote(clip.wavPath, resolvedSaveOutput)}\n${notes.join(" ")}`,
 					},
 				],
 			};
@@ -691,7 +730,7 @@ server.registerTool(
 			{
 				title: "Perform a multi-voice script",
 				description:
-					"Perform a multi-voice script as one artifact: dialogue and narration with a cast of voices, one call, one WAV. " +
+					"Perform a multi-voice script as one artifact: dialogue and narration with a cast of voices, one call, one WAV (unless saveOutput/BREEZE_TTS_SAVE_OUTPUT disables saving — then nothing is written, including retake pieces/manifest). " +
 					"Cast members resolve against the voice library first; missing ones are designed on the fly from their cast descriptions and cached for the session (they never touch the voices folder — save them with saveVoice if you want them permanent). " +
 					"Mark voices with {voice:name}, exact pauses with {pause:N}; delivery and vocal-event tags go inline free-form ((whispering), (return to normal), …). " +
 					"Unmarked lines use voiceId, the narrator. Blocking calls hold the agent until generation ends; clips estimated past ~45s auto-switch to background jobs (speechJobs polls). " +
@@ -756,6 +795,12 @@ server.registerTool(
 						.describe(
 							"Submit only and return immediately: the script generates and plays back in submission order; use speechJobs to check progress.",
 						),
+					saveOutput: z
+						.boolean()
+						.optional()
+						.describe(
+							"Persist the joined WAV, per-piece WAVs, manifest and transcript. Leave unset to inherit BREEZE_TTS_SAVE_OUTPUT (save on unless the env var is set to 0/false/no/off). Set false to write nothing — playback is from memory and this performance cannot be retaken line-by-line.",
+						),
 				},
 			},
 			async ({
@@ -769,6 +814,7 @@ server.registerTool(
 				seed,
 				play,
 				background,
+				saveOutput,
 			}) => {
 				try {
 					const parsed = parseDirectives(script, { voiceMode: "carry" });
@@ -807,6 +853,7 @@ server.registerTool(
 							design: true,
 							pauseMs: 400,
 							fileStem: `cast-${name.replace(/[^a-z0-9_-]/gi, "_")}`,
+							saveOutput,
 							seed,
 						});
 						const voice = await registerVoice({ wav: pcmToWav(clip.pcm) }, sample, "");
@@ -859,6 +906,7 @@ server.registerTool(
 						trailingPauseMs: parsed.trailingPauseMs,
 						fileStem: "script",
 						savePieces: true,
+						saveOutput,
 						normalizePieces: true,
 						pieceLabels,
 						transcript: script,
@@ -887,7 +935,7 @@ server.registerTool(
 						};
 					}
 					const job = await speakScriptPieces(submission);
-					if (job.status === "error" || !job.wavPath) {
+					if (job.status === "error" || (job.saveOutput && !job.wavPath)) {
 						return {
 							content: [
 								{
@@ -901,7 +949,7 @@ server.registerTool(
 						content: [
 							{
 								type: "text" as const,
-								text: `Performed ${job.audioSeconds}s across ${job.pieces.length} pieces.\nCast: ${castLine}\nSaved: ${job.wavPath}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\n${job.directiveNote}` : ""}`,
+								text: `Performed ${job.audioSeconds}s across ${job.pieces.length} pieces.\nCast: ${castLine}\n${savedNote(job.wavPath, job.saveOutput)}${job.saveOutput ? "" : " No per-piece/manifest/transcript artifacts were kept, so this performance cannot be retaken line-by-line."}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\n${job.directiveNote}` : ""}`,
 							},
 						],
 					};
@@ -996,6 +1044,10 @@ async function main(): Promise<void> {
 	const args = process.argv.slice(2);
 	const httpIndex = args.indexOf("--http");
 	const browserEnabled = args.includes("--browser");
+	setEphemeralAfterPlaybackAllowed(args.includes("--ephemeral-after-playback"));
+	if (args.includes("--ephemeral-after-playback")) {
+		log("--ephemeral-after-playback: sessions with playbackMode 'after' and saving off will use a temporary file (each such generation is printed to the console; the file is deleted after playback)");
+	}
 	if (browserEnabled && httpIndex === -1 && !args.includes("--host")) {
 		throw new Error("--browser requires --http (or --host) mode");
 	}

@@ -82,14 +82,20 @@ export function pcmToWav(
 
 export interface GeneratedClip {
 	pcm: Buffer;
-	wavPath: string;
+	/** Absent when saving was disabled for this generation (saveOutput off). */
+	wavPath?: string;
 	audioSeconds: number;
 	pieceCount: number;
+	/** Present only for savePieces script jobs (saveOutput on). */
+	jobFolder?: string;
+	pieceFiles?: string[];
 }
 
 /**
  * Generate speech for `pieces` (already sentence-chunked by the caller),
- * joining the streamed PCM with silence gaps and saving a WAV to the work dir.
+ * joining the streamed PCM with silence gaps and saving a WAV to the work
+ * dir — unless saveOutput resolves off, in which case nothing is written
+ * and the caller plays the returned in-memory PCM.
  */
 export interface SpeechPiece {
 	text: string;
@@ -112,6 +118,12 @@ export async function generateSpeech(
 		design?: boolean;
 		/** write per-piece wavs + transcript + manifest into a job folder */
 		savePieces?: boolean;
+		/**
+		 * Persist output files (joined WAV, transcript, per-piece artifacts).
+		 * Undefined inherits BREEZE_TTS_SAVE_OUTPUT (on unless set to a falsy
+		 * value); false writes nothing and leaves wavPath undefined.
+		 */
+		saveOutput?: boolean;
 		/** light RMS matching across pieces (gain-only, capped) */
 		normalizePieces?: boolean;
 		/** per-piece voice labels for filenames and the manifest */
@@ -197,25 +209,32 @@ export async function generateSpeech(
 	joinedParts.push(silenceFor(gapBefore[normalized.length]));
 	const pcm = Buffer.concat(joinedParts);
 
-	// layout: <workDir>/<YYYY-MM-DD>/ and script jobs get a subfolder
+	// layout: <workDir>/<YYYY-MM-DD>/ and script jobs get a subfolder;
+	// saveOutput off writes nothing at all (joined WAV, pieces, manifest,
+	// transcript) and the caller plays the in-memory PCM instead
+	const saveOutput = resolveSaveOutput(options.saveOutput);
+	const savePieces = saveOutput && options.savePieces === true;
 	const day = new Date();
 	const dayKey = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 	const workDir = resolveWorkDir();
 	const baseDir = path.join(workDir, dayKey);
-	const jobFolder = options.savePieces
+	const jobFolder = savePieces
 		? path.join(baseDir, `${fileStem}-${stamp}`)
 		: undefined;
-	await fs.mkdir(jobFolder ?? baseDir, { recursive: true });
-	const wavPath = options.savePieces
-		? path.join(jobFolder as string, `${fileStem}.wav`)
-		: path.join(baseDir, `${fileStem}-${stamp}.wav`);
-	await fs.writeFile(wavPath, pcmToWav(pcm));
+	let wavPath: string | undefined;
+	if (saveOutput) {
+		await fs.mkdir(jobFolder ?? baseDir, { recursive: true });
+		wavPath = savePieces
+			? path.join(jobFolder as string, `${fileStem}.wav`)
+			: path.join(baseDir, `${fileStem}-${stamp}.wav`);
+		await fs.writeFile(wavPath, pcmToWav(pcm));
+	}
 
 	// per-piece files + manifest for script jobs: the folder is a
 	// self-describing performance that can be re-joined after a retake
 	const pieceFiles: string[] = [];
-	if (options.savePieces && jobFolder) {
+	if (savePieces && jobFolder) {
 		const manifestPieces: Array<Record<string, unknown>> = [];
 		for (let index = 0; index < piecePcm.length; index++) {
 			const label = (options.pieceLabels?.[index] ?? "narrator").replace(
@@ -243,7 +262,7 @@ export async function generateSpeech(
 		await fs.writeFile(path.join(jobFolder, "manifest.json"), JSON.stringify(manifest, null, 2));
 	}
 
-	if (options.transcript !== undefined) {
+	if (saveOutput && options.transcript !== undefined) {
 		const transcriptPath = jobFolder
 			? path.join(jobFolder, "transcript.txt")
 			: path.join(baseDir, `${fileStem}-${stamp}.txt`);
@@ -252,7 +271,7 @@ export async function generateSpeech(
 
 	return {
 		pcm,
-		wavPath,
+		...(wavPath ? { wavPath } : {}),
 		audioSeconds: Number((pcm.length / 2 / SAMPLE_RATE).toFixed(1)),
 		pieceCount: normalized.length,
 		...(pieceFiles.length > 0 ? { pieceFiles } : {}),
@@ -282,6 +301,26 @@ function resolveWorkDir(): string {
 	const configured = process.env.BREEZE_TTS_WORK_DIR;
 	if (configured) return path.resolve(configured);
 	return path.resolve("./breeze-tts-work");
+}
+
+const SAVE_OUTPUT_TRUTHY = new Set(["1", "true", "yes", "on"]);
+const SAVE_OUTPUT_FALSY = new Set(["0", "false", "no", "off"]);
+
+/**
+ * Global save default from BREEZE_TTS_SAVE_OUTPUT, read per call like
+ * resolveWorkDir. Unset, empty, or unrecognized values mean save-on (the
+ * historical behavior); 0/false/no/off disables saving output files.
+ */
+export function saveOutputDefault(): boolean {
+	const raw = process.env.BREEZE_TTS_SAVE_OUTPUT?.trim().toLowerCase();
+	if (!raw || SAVE_OUTPUT_TRUTHY.has(raw)) return true;
+	if (SAVE_OUTPUT_FALSY.has(raw)) return false;
+	return true;
+}
+
+/** Per-call explicit choice wins; otherwise the global env default applies. */
+export function resolveSaveOutput(explicit?: boolean): boolean {
+	return explicit ?? saveOutputDefault();
 }
 
 /// --- voice lifecycle ---

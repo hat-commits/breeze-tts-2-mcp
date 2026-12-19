@@ -132,8 +132,8 @@ const directedClip = await generateSpeech([
 	{ text: t1 },
 	{ text: t2, pauseBeforeMs: 1500 },
 ], { ...options });
-const baseSeconds = await wavSeconds(baseClip.wavPath);
-const directedSeconds = await wavSeconds(directedClip.wavPath);
+const baseSeconds = await wavSeconds(baseClip.wavPath!);
+const directedSeconds = await wavSeconds(directedClip.wavPath!);
 console.log(`  ok  base ${baseSeconds.toFixed(2)}s vs directed ${directedSeconds.toFixed(2)}s (includes the natural extra boundary)`);
 
 // exact: identical pieces, identical seed, ONLY the pause differs — the piece
@@ -146,7 +146,7 @@ const longPause = await generateSpeech(
 	[{ text: t1 }, { text: t2, pauseBeforeMs: 1700 }],
 	{ ...options },
 );
-const exactDelta = (await wavSeconds(longPause.wavPath)) - (await wavSeconds(shortPause.wavPath));
+const exactDelta = (await wavSeconds(longPause.wavPath!)) - (await wavSeconds(shortPause.wavPath!));
 console.log(`  ok  same-boundary pause delta ${exactDelta.toFixed(3)}s`);
 expect(
 	Math.abs(exactDelta - 1.5) <= 0.03,

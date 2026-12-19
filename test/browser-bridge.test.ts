@@ -48,57 +48,84 @@ try {
 	await once(server, "listening");
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("browser HTTP server did not bind");
-	const origin = `http://127.0.0.1:${address.port}`;
+	const bridgePort = address.port;
+	const origin = `http://127.0.0.1:${bridgePort}`;
 
 	const page = await fetch(`${origin}/browser`);
 	assert.equal(page.status, 200);
-	assert.match(await page.text(), /Breeze TTS streaming/);
+	const pageText = await page.text();
+	assert.match(pageText, /Breeze TTS streaming/);
+	assert.match(pageText, /Save session WAV on the server/);
 
-	const socket = new WebSocket(`ws://127.0.0.1:${address.port}/browser-ws`, { headers: { Origin: origin } });
-	const textMessages: Array<Record<string, unknown>> = [];
-	const audioMessages: Buffer[] = [];
-	const waiters: Array<{ predicate: (value: unknown) => boolean; resolve: (value: unknown) => void; timer: NodeJS.Timeout }> = [];
-	socket.on("message", (data, isBinary) => {
-		const value = isBinary ? Buffer.from(data as Buffer) : JSON.parse(data.toString()) as Record<string, unknown>;
-		if (isBinary) audioMessages.push(value as Buffer);
-		else textMessages.push(value as Record<string, unknown>);
-		for (let i = waiters.length - 1; i >= 0; i--) {
-			if (waiters[i].predicate(value)) {
-				clearTimeout(waiters[i].timer);
-				waiters.splice(i, 1)[0].resolve(value);
+	async function connectClient() {
+		const socket = new WebSocket(`ws://127.0.0.1:${bridgePort}/browser-ws`, { headers: { Origin: origin } });
+		const textMessages: Array<Record<string, unknown>> = [];
+		const audioMessages: Buffer[] = [];
+		const waiters: Array<{ predicate: (value: unknown) => boolean; resolve: (value: unknown) => void; timer: NodeJS.Timeout }> = [];
+		socket.on("message", (data, isBinary) => {
+			const value = isBinary ? Buffer.from(data as Buffer) : JSON.parse(data.toString()) as Record<string, unknown>;
+			if (isBinary) audioMessages.push(value as Buffer);
+			else textMessages.push(value as Record<string, unknown>);
+			for (let i = waiters.length - 1; i >= 0; i--) {
+				if (waiters[i].predicate(value)) {
+					clearTimeout(waiters[i].timer);
+					waiters.splice(i, 1)[0].resolve(value);
+				}
 			}
-		}
-	});
-	await once(socket, "open");
-	const waitFor = (predicate: (value: any) => boolean): Promise<any> => {
-		const existing = textMessages.find(predicate);
-		if (existing) return Promise.resolve(existing);
-		const binary = audioMessages.find(predicate as (value: any) => boolean);
-		if (binary) return Promise.resolve(binary);
-		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("timed out waiting for browser bridge message")), 5000);
-			waiters.push({ predicate, resolve, timer });
 		});
-	};
+		await once(socket, "open");
+		const waitFor = (predicate: (value: any) => boolean): Promise<any> => {
+			const existing = textMessages.find(predicate);
+			if (existing) return Promise.resolve(existing);
+			const binary = audioMessages.find(predicate as (value: any) => boolean);
+			if (binary) return Promise.resolve(binary);
+			return new Promise((resolve, reject) => {
+				const timer = setTimeout(() => reject(new Error("timed out waiting for browser bridge message")), 5000);
+				waiters.push({ predicate, resolve, timer });
+			});
+		};
+		const auth = await waitFor((message) => !Buffer.isBuffer(message) && message.type === "auth_required");
+		assert.equal(auth.required, true);
+		socket.send(JSON.stringify({ type: "auth", token: process.env.BREEZE_TTS_BROWSER_TOKEN }));
+		await waitFor((message) => !Buffer.isBuffer(message) && message.type === "authorized");
+		return { socket, textMessages, waitFor };
+	}
 
-	const auth = await waitFor((message) => !Buffer.isBuffer(message) && message.type === "auth_required");
-	assert.equal(auth.required, true);
-	socket.send(JSON.stringify({ type: "auth", token: process.env.BREEZE_TTS_BROWSER_TOKEN }));
-	await waitFor((message) => !Buffer.isBuffer(message) && message.type === "authorized");
-	socket.send(JSON.stringify({ type: "start", voiceId: "browser-test" }));
-	const started = await waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");
+	// Default (save-on) browser session: live audio plus a saved artifact.
+	const first = await connectClient();
+	first.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test" }));
+	const started = await first.waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");
 	assert.equal(started.sample_rate, 24_000);
-	socket.send(JSON.stringify({ type: "text", text: "Streaming into the page." }));
-	await waitFor((message) => !Buffer.isBuffer(message) && message.type === "accepted");
-	const audio = await waitFor((message) => Buffer.isBuffer(message));
+	assert.equal(started.saveOutput, true);
+	first.socket.send(JSON.stringify({ type: "text", text: "Streaming into the page." }));
+	await first.waitFor((message) => !Buffer.isBuffer(message) && message.type === "accepted");
+	const audio = await first.waitFor((message) => Buffer.isBuffer(message));
 	assert.deepEqual(audio, Buffer.from([10, 0, 20, 0]));
-	assert.equal(textMessages.some((message) => message.type === "done"), false, "audio must arrive before end");
-	socket.send(JSON.stringify({ type: "instruction", instruction: "Speak gently." }));
-	await waitFor((message) => !Buffer.isBuffer(message) && message.type === "instruction_set");
-	socket.send(JSON.stringify({ type: "end" }));
-	const done = await waitFor((message) => !Buffer.isBuffer(message) && message.type === "done");
+	assert.equal(first.textMessages.some((message) => message.type === "done"), false, "audio must arrive before end");
+	first.socket.send(JSON.stringify({ type: "instruction", instruction: "Speak gently." }));
+	await first.waitFor((message) => !Buffer.isBuffer(message) && message.type === "instruction_set");
+	first.socket.send(JSON.stringify({ type: "end" }));
+	const done = await first.waitFor((message) => !Buffer.isBuffer(message) && message.type === "done");
 	assert.equal(done.fileAvailable, true);
-	socket.close();
+	assert.equal(done.saveOutput, true);
+	first.socket.close();
+
+	// Save-off browser session: live audio still arrives, but the server
+	// retains no file and reports fileAvailable=false.
+	const second = await connectClient();
+	second.socket.send(JSON.stringify({ type: "start", voiceId: "browser-test", saveOutput: false }));
+	const unsavedStarted = await second.waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");
+	assert.equal(unsavedStarted.saveOutput, false);
+	second.socket.send(JSON.stringify({ type: "text", text: "Streaming without saving." }));
+	await second.waitFor((message) => !Buffer.isBuffer(message) && message.type === "accepted");
+	const unsavedAudio = await second.waitFor((message) => Buffer.isBuffer(message));
+	assert.deepEqual(unsavedAudio, Buffer.from([10, 0, 20, 0]));
+	second.socket.send(JSON.stringify({ type: "end" }));
+	const unsavedDone = await second.waitFor((message) => !Buffer.isBuffer(message) && message.type === "done");
+	assert.equal(unsavedDone.fileAvailable, false);
+	assert.equal(unsavedDone.saveOutput, false);
+	second.socket.close();
+
 	console.log("BROWSER_BRIDGE_OK");
 } finally {
 	bridge?.clients.forEach((client) => client.terminate());
