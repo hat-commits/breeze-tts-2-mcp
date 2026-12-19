@@ -39,6 +39,7 @@ import {
 	parseDirectives,
 	summarizeDirectiveReport,
 } from "./directives.ts";
+import { assertBrowserBindIsSafe, installBrowserBridge, serveBrowserPage } from "./browserBridge.ts";
 import {
 	cancelSpeechSession,
 	endSpeechSession,
@@ -994,6 +995,10 @@ async function main(): Promise<void> {
 	});
 	const args = process.argv.slice(2);
 	const httpIndex = args.indexOf("--http");
+	const browserEnabled = args.includes("--browser");
+	if (browserEnabled && httpIndex === -1 && !args.includes("--host")) {
+		throw new Error("--browser requires --http (or --host) mode");
+	}
 	if (httpIndex !== -1 || args.includes("--host")) {
 		const port = Number(args[httpIndex + 1] ?? "8123");
 		if (!Number.isFinite(port) || port <= 0) {
@@ -1003,11 +1008,14 @@ async function main(): Promise<void> {
 		}
 		const hostIndex = args.indexOf("--host");
 		const host = hostIndex !== -1 ? (args[hostIndex + 1] ?? "127.0.0.1") : "127.0.0.1";
+		if (browserEnabled) assertBrowserBindIsSafe(host);
 
 		// stateless mode: each request gets a fresh transport; no sessions to
 		// leak, any load balancer friendly, curl can drive it directly
 		const httpServer = http.createServer(async (req, res) => {
 			const url = req.url ?? "";
+			const pathname = new URL(url, `http://${req.headers.host ?? "localhost"}`).pathname;
+			if (browserEnabled && req.method === "GET" && await serveBrowserPage(pathname, res)) return;
 			if (req.method === "POST" && (url === "/mcp" || url.startsWith("/mcp?"))) {
 				try {
 					const chunks: Buffer[] = [];
@@ -1040,8 +1048,10 @@ async function main(): Promise<void> {
 			res.end(JSON.stringify({ error: "POST /mcp or GET /health" }));
 		});
 
+		if (browserEnabled) installBrowserBridge(httpServer);
 		await new Promise<void>((resolve) => httpServer.listen(port, host, resolve));
 		log(`streamable http on http://${host}:${port}/mcp`);
+		if (browserEnabled) log(`browser streaming client on http://${host}:${port}/browser`);
 		return;
 	}
 

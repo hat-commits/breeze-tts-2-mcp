@@ -56,6 +56,7 @@ Generic (any stdio MCP client): command `node .../dist/src/server.js`.
 | --- | --- | --- |
 | `BREEZE_TTS_URL` | `http://127.0.0.1:1923` | Breeze server base URL |
 | `BREEZE_TTS_WS_URL` | discovered from Breeze `/health` | Explicit WebSocket URL override for custom `--ws-port`, reverse proxies, or servers without health discovery |
+| `BREEZE_TTS_BROWSER_TOKEN` | unset | Required to enable the browser bridge on a non-loopback host; send it in the browser token prompt, never in the URL |
 | `BREEZE_TTS_MAX_SESSIONS` | `4` | Maximum simultaneous streaming sessions (1–16) |
 | `BREEZE_TTS_SESSION_MAX_CHARS` | `100000` | Maximum text characters accepted across one session |
 | `BREEZE_TTS_SESSION_MAX_BYTES` | `134217728` | Maximum output audio bytes per session (128 MiB) |
@@ -110,6 +111,31 @@ playback streams chunks as they arrive by default; use `playbackMode: "after"`
 to wait for the completed WAV. Chunk-arrival playback requires a supported local
 player (`ffplay`, `mpv`, `paplay`, or `aplay`); otherwise the WAV is still saved
 and the result explains that streaming playback was unavailable.
+
+### Browser streaming playback and input
+
+MCP tool responses cannot carry live binary audio frames. For a browser UI, run
+the optional same-origin WebSocket bridge alongside the HTTP MCP transport:
+
+```sh
+npm run build
+node dist/src/server.js --http 8123 --browser
+```
+
+Open `http://127.0.0.1:8123/browser`. Click Connect and Start, then send text
+fragments; received PCM plays in the page before the session ends. Delivery can
+be changed mid-session. End finalizes the WAV; Cancel stops generation while
+already received audio remains playable. The WAV is still saved in the MCP
+server's work directory.
+
+The bridge is disabled by default and only exists in HTTP mode. It checks the
+WebSocket Origin against the HTTP Host and expects same-origin use. Keep the
+server bound to loopback for local use. Binding the browser bridge to a
+non-loopback address requires `BREEZE_TTS_BROWSER_TOKEN`; set a long random
+secret in the server environment and enter it in the page's token field. The
+token is sent in the first WebSocket message, never in the URL. The server and
+Breeze engine are otherwise unauthenticated; do not expose them to an
+untrusted network without a trusted TLS/auth reverse proxy.
 
 ### Writing an MCP streaming client
 

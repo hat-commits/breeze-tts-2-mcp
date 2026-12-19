@@ -11,12 +11,15 @@
 	"files": [
 		"dist",
 		"skill",
-		"examples"
+		"examples",
+		"web"
 	],
 	"scripts": {
 		"build": "tsc -p tsconfig.json",
 		"dev": "tsx src/server.ts",
+		"dev:browser": "tsx src/server.ts --http 8123 --browser",
 		"test:e2e": "tsx test/e2e.ts",
+		"test:browser": "tsx test/browser-bridge.test.ts",
 		"example:streaming": "tsx examples/streaming-client.ts",
 		"bundle": "esbuild src/server.ts --bundle --platform=node --format=esm --outfile=dist/src/server.bundle.mjs --log-level=warning && esbuild src/cli.ts --bundle --platform=node --format=esm --outfile=dist/src/cli.bundle.mjs --log-level=warning"
 	},

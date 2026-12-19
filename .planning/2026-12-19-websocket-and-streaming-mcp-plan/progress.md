@@ -3,7 +3,7 @@
 ## Session: 2026-12-18
 
 ### Current Status
-- **Phase:** 5 - Testing, Documentation & Delivery
+- **Phase:** 6 - Browser Streaming Bridge (complete)
 - **Started:** 2026-12-18
 
 ### Actions Taken
@@ -30,6 +30,9 @@
 - Added `examples/streaming-client.ts`, a runnable MCP client with `--text`, piped stdin, interactive commands, instruction updates, status polling, cancellation on Ctrl-C, voice/design options, and playback mode. Added `npm run example:streaming`, packaged the `examples/` directory, and documented setup, workflows, limits, remote file-path caveat, and a general client pseudocode flow in README.
 - Extended mocked end-to-end coverage to run the published example client against a fake Breeze HTTP/WebSocket server.
 - Regression/focused verification passed: `npm run build`; explicit example TypeScript type-check; WebSocket protocol, WAV writer, manager/playback, and MCP/example end-to-end tests; `git diff --check`; `npm audit --omit=dev` (zero vulnerabilities). Live Breeze GPU/server tests and other engine-dependent legacy e2e tests were not run.
+
+- Follow-up Phase 6: implemented opt-in same-origin browser WebSocket gateway with session-bound control protocol, authenticated non-loopback binding, streamed PCM fan-out and bounded backpressure, plus browser incremental AudioContext playback/input UI at `/browser`. Added `npm run dev:browser`, packaged `web/`, documented setup/security, and mock bridge test.
+- Follow-up verification: `npm run build`, `npm run test:browser`, `npm run test:e2e`, `test/breeze-websocket.test.ts`, `test/streaming-wav.test.ts`, and `test/speech-sessions.test.ts` all passed. Legacy e2e reports expected connection errors because Breeze is not running, but assertions pass; live engine playback remains unverified.
 
 ### Test Results
 | Test | Expected | Actual | Status |

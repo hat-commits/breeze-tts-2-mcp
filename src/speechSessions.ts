@@ -29,6 +29,7 @@ interface ManagedSession {
 	speaking?: string;
 	queued: boolean;
 	playback?: StreamingPlaybackSink;
+	audioListeners: Set<(pcm: Buffer) => Promise<void>>;
 	playbackNote?: string;
 	ioChain: Promise<void>;
 	commandChain: Promise<void>;
@@ -47,6 +48,8 @@ export interface SessionSnapshot {
 	voiceId?: string;
 	play: boolean;
 	playbackMode: PlaybackMode;
+	sampleRate: number;
+	format?: string;
 	textChars: number;
 	bytesReceived: number;
 	audioSeconds?: number;
@@ -81,7 +84,7 @@ export async function startSpeechSession(options: StartSessionOptions = {}): Pro
 			id, createdAt: now, updatedAt: now, state: "ready", voiceId: options.voiceId,
 			play: options.play ?? true, playbackMode: options.playbackMode ?? "stream",
 			breeze, writer, sampleRate: breeze.sampleRate ?? 24_000, format: breeze.format,
-			textChars: 0, bytesReceived: 0, queued: false,
+			textChars: 0, bytesReceived: 0, queued: false, audioListeners: new Set(),
 			ioChain: Promise.resolve(), commandChain: Promise.resolve(),
 		};
 		sessions.set(id, record);
@@ -194,6 +197,12 @@ export async function cancelSpeechSession(id: string): Promise<SessionSnapshot> 
 	return snapshot(record);
 }
 
+export function subscribeSpeechAudio(id: string, listener: (pcm: Buffer) => Promise<void>): () => void {
+	const record = requireSession(id);
+	record.audioListeners.add(listener);
+	return () => record.audioListeners.delete(listener);
+}
+
 export function getSpeechSession(id: string): SessionSnapshot {
 	return snapshot(requireSession(id));
 }
@@ -222,6 +231,9 @@ function acceptAudio(record: ManagedSession, chunk: Buffer): void {
 	record.breeze.pauseIncoming();
 	record.ioChain = record.ioChain.then(async () => {
 		await record.writer.append(chunk);
+		if (record.audioListeners.size > 0) {
+			await Promise.all([...record.audioListeners].map((listener) => listener(chunk)));
+		}
 		if (record.play && record.playbackMode === "stream") {
 			record.playback ??= await openStreamingPlayback(record.sampleRate);
 			if (record.playback.available) await record.playback.write(chunk);
@@ -262,6 +274,8 @@ function snapshot(record: ManagedSession): SessionSnapshot {
 		createdAt: new Date(record.createdAt).toISOString(), updatedAt: new Date(record.updatedAt).toISOString(),
 		...(record.voiceId ? { voiceId: record.voiceId } : {}),
 		play: record.play, playbackMode: record.playbackMode,
+		sampleRate: record.sampleRate,
+		...(record.format ? { format: record.format } : {}),
 		textChars: record.textChars, bytesReceived: record.bytesReceived,
 		...(record.audioSeconds !== undefined ? { audioSeconds: record.audioSeconds } : {}),
 		...(record.speaking ? { speaking: record.speaking.slice(0, 300) } : {}),

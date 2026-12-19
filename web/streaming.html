@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Breeze TTS streaming</title>
+<style>
+:root{color-scheme:dark;font:16px/1.45 system-ui,sans-serif;background:#111827;color:#e5e7eb}body{max-width:900px;margin:2rem auto;padding:0 1rem}h1{font-size:1.6rem}fieldset{border:1px solid #374151;border-radius:10px;margin:1rem 0;padding:1rem}label{display:block;margin:.7rem 0 .3rem}input,textarea,button{font:inherit;border-radius:6px;padding:.65rem}input,textarea{width:100%;box-sizing:border-box;background:#1f2937;color:#f9fafb;border:1px solid #4b5563}textarea{min-height:6rem;resize:vertical}button{border:0;background:#2563eb;color:white;cursor:pointer;margin:.35rem .35rem .35rem 0}button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#4b5563}.danger{background:#b91c1c}.row{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}.row label{display:flex;gap:.4rem;align-items:center;margin:0}.row input[type=checkbox]{width:auto}.status{padding:.7rem;background:#1f2937;border-radius:6px;white-space:pre-wrap}.muted{color:#9ca3af;font-size:.9rem}#events{max-height:12rem;overflow:auto;font:13px ui-monospace,monospace;white-space:pre-wrap;background:#0b1220;padding:.7rem;border-radius:6px}#events p{margin:.15rem 0}
+</style>
+</head>
+<body>
+<h1>Breeze TTS streaming</h1>
+<p class="muted">Text is sent incrementally to Breeze. PCM audio is streamed back to this page and played as it arrives. The MCP server also saves a complete WAV artifact.</p>
+<div id="status" class="status">Disconnected</div>
+<fieldset>
+<legend>Connect and choose a voice</legend>
+<label for="token">Browser access token <span class="muted">(only needed when configured by the server)</span></label>
+<input id="token" type="password" autocomplete="current-password" placeholder="Token is never sent in the URL">
+<label for="voice">Saved voice ID <span class="muted">(leave blank to use the server default)</span></label>
+<input id="voice" maxlength="64" placeholder="default">
+<label for="instruction">Delivery instruction or design description</label>
+<input id="instruction" maxlength="2000" placeholder="Warm and clear, at a relaxed pace">
+<div class="row"><label><input id="design" type="checkbox"> Design a new voice from this description</label></div>
+<div class="row"><button id="connect">Connect</button><button id="start" disabled>Start session</button></div>
+</fieldset>
+<fieldset>
+<legend>Send speech</legend>
+<label for="text">Text fragment</label>
+<textarea id="text" maxlength="50000" placeholder="Type a sentence, then send it while the session is active."></textarea>
+<div class="row">
+<button id="send" disabled>Send fragment</button>
+<button id="flush" class="secondary" disabled>Send and flush</button>
+<button id="end" class="secondary" disabled>End session</button>
+<button id="cancel" class="danger" disabled>Cancel generation</button>
+<button id="stop-audio" class="secondary" disabled>Stop browser playback</button>
+</div>
+<label for="new-instruction">Update delivery during a session</label>
+<div class="row"><input id="new-instruction" maxlength="2000" placeholder="Speak more quietly"><button id="update" disabled>Update instruction</button></div>
+</fieldset>
+<p id="metrics" class="status">No audio received yet.</p>
+<div id="events" aria-live="polite"></div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const status = $('status'), events = $('events'), metrics = $('metrics');
+  const controls = ['start','send','flush','end','cancel','update','stop-audio'];
+  let socket, sessionId, sampleRate = 24000, audioContext, nextPlayTime = 0, pendingByte = null, scheduled = [], receivedBytes = 0;
+  let authorized = false, terminal = false;
+  const log = (message) => { const line = document.createElement('p'); line.textContent = `${new Date().toLocaleTimeString()} ${message}`; events.prepend(line); };
+  const setReady = (ready) => controls.forEach(id => $(id).disabled = !ready);
+  const setStatus = (value) => { status.textContent = value; };
+  function sendControl(value) {
+    if (!socket || socket.readyState !== WebSocket.OPEN) { log('Not connected.'); return; }
+    socket.send(JSON.stringify(value));
+  }
+  async function ensureAudio() {
+    if (!audioContext) audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioContext.state === 'suspended') await audioContext.resume();
+  }
+  function enqueuePCM(arrayBuffer) {
+    let bytes = new Uint8Array(arrayBuffer);
+    if (pendingByte !== null) {
+      const combined = new Uint8Array(bytes.length + 1); combined[0] = pendingByte; combined.set(bytes, 1); bytes = combined; pendingByte = null;
+    }
+    if (bytes.length % 2) { pendingByte = bytes[bytes.length - 1]; bytes = bytes.subarray(0, bytes.length - 1); }
+    const count = bytes.length / 2;
+    if (!count) return;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const floats = new Float32Array(count);
+    for (let i = 0; i < count; i++) floats[i] = view.getInt16(i * 2, true) / 32768;
+    const buffer = audioContext.createBuffer(1, count, sampleRate);
+    buffer.copyToChannel(floats, 0);
+    const source = audioContext.createBufferSource(); source.buffer = buffer; source.connect(audioContext.destination);
+    const startAt = Math.max(nextPlayTime, audioContext.currentTime + 0.035);
+    source.start(startAt); nextPlayTime = startAt + buffer.duration; scheduled.push(source);
+    source.onended = () => { scheduled = scheduled.filter(item => item !== source); };
+    receivedBytes += bytes.length;
+    metrics.textContent = `Receiving audio · ${(receivedBytes / 1024).toFixed(1)} KiB · ${sampleRate} Hz · ${(receivedBytes / 2 / sampleRate).toFixed(2)} s buffered`;
+  }
+  $('connect').onclick = () => {
+    if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+    const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    socket = new WebSocket(`${scheme}//${location.host}/browser-ws`); socket.binaryType = 'arraybuffer';
+    socket.onopen = () => setStatus('Connected; waiting for authorization.');
+    socket.onmessage = async (event) => {
+      if (typeof event.data !== 'string') { try { await ensureAudio(); enqueuePCM(event.data); } catch (error) { log(`Audio playback failed: ${error}`); } return; }
+      let message; try { message = JSON.parse(event.data); } catch { log('Invalid server control frame.'); return; }
+      if (message.type === 'auth_required') {
+        if (message.required) {
+          const token = $('token').value;
+          if (!token) { const entered = window.prompt('Enter the browser access token configured on the MCP server:'); if (entered === null) { socket.close(); return; } $('token').value = entered; }
+          sendControl({ type: 'auth', token: $('token').value });
+        }
+        return;
+      }
+      if (message.type === 'authorized') { authorized = true; $('start').disabled = false; setStatus('Authorized. Start a speech session.'); return; }
+      if (message.type === 'started') {
+        sessionId = message.sessionId; sampleRate = message.sample_rate || 24000; terminal = false; receivedBytes = 0; pendingByte = null;
+        try { await ensureAudio(); } catch (error) { log(`Tap Start again to allow audio playback: ${error}`); }
+        setReady(true); $('start').disabled = true; setStatus(`Session ${sessionId} · generating`); log(`Session started at ${sampleRate} Hz.`); return;
+      }
+      if (message.type === 'accepted') { setStatus(`Session ${sessionId} · ${message.textChars} characters sent`); return; }
+      if (message.type === 'instruction_set') { log('Delivery updated for subsequent pieces.'); return; }
+      if (message.type === 'done' || message.type === 'cancelled') {
+        terminal = true; setReady(false); $('start').disabled = !authorized; $('connect').disabled = false;
+        setStatus(`Session ${message.type} · ${(message.duration || 0).toFixed(2)} seconds · ${message.fileAvailable ? 'WAV saved by server' : 'no audio artifact'}`);
+        log(message.type === 'done' ? 'Session finished.' : 'Generation cancelled; received audio is kept.'); return;
+      }
+      if (message.type === 'error') { log(`Error: ${message.message}`); setStatus(`Session error: ${message.message}`); return; }
+      log(JSON.stringify(message));
+    };
+    socket.onerror = () => log('WebSocket connection error.');
+    socket.onclose = (event) => { authorized = false; setReady(false); $('connect').disabled = false; setStatus(`Disconnected (${event.code}${event.reason ? ` · ${event.reason}` : ''})`); };
+    $('connect').disabled = true; setStatus('Connecting to browser streaming endpoint…');
+  };
+  $('start').onclick = async () => {
+    await ensureAudio();
+    const message = { type: 'start', instruction: $('instruction').value || undefined, voiceId: $('voice').value || undefined, designVoice: $('design').checked };
+    sendControl(message); setStatus('Starting Breeze session…');
+  };
+  $('send').onclick = () => { const text = $('text').value; if (!text.trim()) return; sendControl({ type: 'text', text }); $('text').value = ''; };
+  $('flush').onclick = () => { const text = $('text').value; if (!text.trim()) return; sendControl({ type: 'text', text, flush: true }); $('text').value = ''; };
+  $('text').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); $('send').click(); } });
+  $('update').onclick = () => { const instruction = $('new-instruction').value; if (!instruction.trim()) return; sendControl({ type: 'instruction', instruction }); $('new-instruction').value = ''; };
+  $('end').onclick = () => { sendControl({ type: 'end', text: $('text').value || undefined }); $('text').value = ''; $('end').disabled = true; setStatus('Finishing buffered text… incoming audio continues to play.'); };
+  $('cancel').onclick = () => { sendControl({ type: 'cancel' }); $('cancel').disabled = true; setStatus('Cancelling generation; already received audio will continue playing.'); };
+  $('stop-audio').onclick = () => { for (const source of scheduled) { try { source.stop(); } catch {} } scheduled = []; if (audioContext) { nextPlayTime = audioContext.currentTime; } log('Stopped local browser playback.'); };
+})();
+</script>
+</body>
+</html>

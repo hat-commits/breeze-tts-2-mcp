@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { once } from "node:events";
+import WebSocket, { WebSocketServer } from "ws";
+
+const root = await fs.mkdtemp(path.join(os.tmpdir(), "breeze-browser-bridge-"));
+const savedEnv = {
+	url: process.env.BREEZE_TTS_WS_URL,
+	workDir: process.env.BREEZE_TTS_WORK_DIR,
+	token: process.env.BREEZE_TTS_BROWSER_TOKEN,
+};
+process.env.BREEZE_TTS_WORK_DIR = root;
+process.env.BREEZE_TTS_BROWSER_TOKEN = "test-browser-token-12345678901234567890";
+const breeze = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+await once(breeze, "listening");
+const breezeAddress = breeze.address();
+if (!breezeAddress || typeof breezeAddress === "string") throw new Error("fake Breeze socket did not bind");
+process.env.BREEZE_TTS_WS_URL = `ws://127.0.0.1:${breezeAddress.port}`;
+breeze.on("connection", (socket) => {
+	socket.send(JSON.stringify({ type: "ready", sample_rate: 24_000, format: "pcm_s16le" }));
+	socket.on("message", (raw) => {
+		const message = JSON.parse(raw.toString()) as { type: string; text?: string };
+		if (message.type === "start") socket.send(JSON.stringify({ type: "started", voice_id: "browser-test" }));
+		if (message.type === "text") {
+			socket.send(JSON.stringify({ type: "speaking", text: message.text }));
+			socket.send(Buffer.from([10, 0, 20, 0]));
+		}
+		if (message.type === "end") socket.send(JSON.stringify({ type: "done" }));
+		if (message.type === "cancel") socket.send(JSON.stringify({ type: "cancelled" }));
+		if (message.type === "instruction") socket.send(JSON.stringify({ type: "instruction_set" }));
+	});
+});
+
+let bridge: WebSocketServer | undefined;
+let server: http.Server | undefined;
+try {
+	const { installBrowserBridge, serveBrowserPage } = await import("../src/browserBridge.ts");
+	server = http.createServer(async (req, res) => {
+		const pathname = new URL(req.url ?? "/", `http://${req.headers.host}`).pathname;
+		if (await serveBrowserPage(pathname, res)) return;
+		res.writeHead(404).end();
+	});
+	bridge = installBrowserBridge(server);
+	server.listen(0, "127.0.0.1");
+	await once(server, "listening");
+	const address = server.address();
+	if (!address || typeof address === "string") throw new Error("browser HTTP server did not bind");
+	const origin = `http://127.0.0.1:${address.port}`;
+
+	const page = await fetch(`${origin}/browser`);
+	assert.equal(page.status, 200);
+	assert.match(await page.text(), /Breeze TTS streaming/);
+
+	const socket = new WebSocket(`ws://127.0.0.1:${address.port}/browser-ws`, { headers: { Origin: origin } });
+	const textMessages: Array<Record<string, unknown>> = [];
+	const audioMessages: Buffer[] = [];
+	const waiters: Array<{ predicate: (value: unknown) => boolean; resolve: (value: unknown) => void; timer: NodeJS.Timeout }> = [];
+	socket.on("message", (data, isBinary) => {
+		const value = isBinary ? Buffer.from(data as Buffer) : JSON.parse(data.toString()) as Record<string, unknown>;
+		if (isBinary) audioMessages.push(value as Buffer);
+		else textMessages.push(value as Record<string, unknown>);
+		for (let i = waiters.length - 1; i >= 0; i--) {
+			if (waiters[i].predicate(value)) {
+				clearTimeout(waiters[i].timer);
+				waiters.splice(i, 1)[0].resolve(value);
+			}
+		}
+	});
+	await once(socket, "open");
+	const waitFor = (predicate: (value: any) => boolean): Promise<any> => {
+		const existing = textMessages.find(predicate);
+		if (existing) return Promise.resolve(existing);
+		const binary = audioMessages.find(predicate as (value: any) => boolean);
+		if (binary) return Promise.resolve(binary);
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error("timed out waiting for browser bridge message")), 5000);
+			waiters.push({ predicate, resolve, timer });
+		});
+	};
+
+	const auth = await waitFor((message) => !Buffer.isBuffer(message) && message.type === "auth_required");
+	assert.equal(auth.required, true);
+	socket.send(JSON.stringify({ type: "auth", token: process.env.BREEZE_TTS_BROWSER_TOKEN }));
+	await waitFor((message) => !Buffer.isBuffer(message) && message.type === "authorized");
+	socket.send(JSON.stringify({ type: "start", voiceId: "browser-test" }));
+	const started = await waitFor((message) => !Buffer.isBuffer(message) && message.type === "started");
+	assert.equal(started.sample_rate, 24_000);
+	socket.send(JSON.stringify({ type: "text", text: "Streaming into the page." }));
+	await waitFor((message) => !Buffer.isBuffer(message) && message.type === "accepted");
+	const audio = await waitFor((message) => Buffer.isBuffer(message));
+	assert.deepEqual(audio, Buffer.from([10, 0, 20, 0]));
+	assert.equal(textMessages.some((message) => message.type === "done"), false, "audio must arrive before end");
+	socket.send(JSON.stringify({ type: "instruction", instruction: "Speak gently." }));
+	await waitFor((message) => !Buffer.isBuffer(message) && message.type === "instruction_set");
+	socket.send(JSON.stringify({ type: "end" }));
+	const done = await waitFor((message) => !Buffer.isBuffer(message) && message.type === "done");
+	assert.equal(done.fileAvailable, true);
+	socket.close();
+	console.log("BROWSER_BRIDGE_OK");
+} finally {
+	bridge?.clients.forEach((client) => client.terminate());
+	if (bridge) await new Promise<void>((resolve) => bridge!.close(() => resolve()));
+	if (server) await new Promise<void>((resolve, reject) => server!.close((error) => error ? reject(error) : resolve()));
+	await new Promise<void>((resolve) => breeze.close(() => resolve()));
+	if (savedEnv.url === undefined) delete process.env.BREEZE_TTS_WS_URL; else process.env.BREEZE_TTS_WS_URL = savedEnv.url;
+	if (savedEnv.workDir === undefined) delete process.env.BREEZE_TTS_WORK_DIR; else process.env.BREEZE_TTS_WORK_DIR = savedEnv.workDir;
+	if (savedEnv.token === undefined) delete process.env.BREEZE_TTS_BROWSER_TOKEN; else process.env.BREEZE_TTS_BROWSER_TOKEN = savedEnv.token;
+	await fs.rm(root, { recursive: true, force: true });
+}
