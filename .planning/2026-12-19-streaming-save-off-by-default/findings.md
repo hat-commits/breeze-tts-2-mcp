@@ -78,7 +78,7 @@ Streaming surfaces (must flip):
 - `src/cli.ts` — batch CLI `--no-save-output`/`--save-output` (unchanged surface)
 - Tests: `test/save-output.test.ts`, `test/speech-sessions.test.ts`, `test/browser-bridge.test.ts`, `test/e2e-speech-sessions.ts`, `test/streaming-wav.test.ts`
 - Docs: `README.md` env table (~67), streaming sections (~134, ~183-190), `skill/SKILL.md` generated-files paragraph (~119-125)
-- Prior plans (complete): `.planning/2026-12-19-save-output-toggle/`, `.planning/2026-12-19-websocket-and-streaming-mcp-plan/`
+- Prior plans (removed from tree by user request; in git history at `51d85e5` and earlier): `2026-12-19-save-output-toggle`, `2026-12-19-websocket-and-streaming-mcp-plan`
 
 ## Visual/Browser Findings
 

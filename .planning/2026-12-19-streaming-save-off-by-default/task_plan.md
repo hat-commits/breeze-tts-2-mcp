@@ -88,4 +88,4 @@ Phase 1 — Semantics & inventory (inventory done, decisions pending)
 - Update phase status as work progresses: `pending` to `in_progress` to `complete`.
 - Re-read the goal and next step before major decisions.
 - Log errors promptly so failed approaches are not repeated.
-- Previous plans (complete, do not modify): `.planning/2026-12-19-save-output-toggle/`, `.planning/2026-12-19-websocket-and-streaming-mcp-plan/`.
+- Prior plans were removed from the tree at the user's request (2026-12-19) and remain in git history (recoverable from `51d85e5` or earlier) if needed.
