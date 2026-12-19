@@ -262,11 +262,10 @@ export async function playWavFile(wavPath: string): Promise<string> {
 }
 
 /**
- * Queue already-generated PCM for playback without any file on disk — the
- * save-off counterpart to queueWavFile. Reuses the raw-PCM player support;
- * a player that only accepts file paths gets an explicit skipped note
- * (there is deliberately no file to fall back to when saving is off).
- * Returns immediately; the audio plays in FIFO order via openStreamingPlayback.
+ * Queue generated PCM for playback without saving it to disk. A player that
+ * accepts only files cannot play it, so return a note that playback was
+ * skipped. Otherwise, audio plays in FIFO order and this function returns
+ * without waiting for the clip to finish.
  */
 export async function queuePcmPlayback(
 	pcm: Buffer,
@@ -275,13 +274,13 @@ export async function queuePcmPlayback(
 	const player = await findPlayer();
 	if (!player) {
 		return {
-			message: `Playback skipped: no audio player found (tried ${PLAYER_FALLBACKS.join(", ")}). Set BREEZE_TTS_PLAYER to one. The clip was not saved.`,
+			message: `Playback skipped: no supported audio player was found (tried ${PLAYER_FALLBACKS.join(", ")}). Set BREEZE_TTS_PLAYER to a supported player. The clip was not saved.`,
 			lifecycle: Promise.resolve(),
 		};
 	}
 	if (!rawPlayerArgs(player, sampleRate)) {
 		return {
-			message: `Playback skipped: ${path.basename(player)} does not accept raw PCM, and saving is disabled for this clip so there is no file to play.`,
+			message: `Playback skipped: ${path.basename(player)} does not accept raw PCM. The clip was not saved, so there is no file to play.`,
 			lifecycle: Promise.resolve(),
 		};
 	}
@@ -293,12 +292,12 @@ export async function queuePcmPlayback(
 	})().catch((error) => log("in-memory playback failed:", error));
 	log("queued in-memory PCM playback", `${pcm.length} bytes`);
 	return {
-		message: `Queued for playback through the local speakers via ${path.basename(player)} (in-memory; not saved).`,
+		message: `Queued for playback through the local speakers via ${path.basename(player)}. No file was saved; the clip will play from memory.`,
 		lifecycle,
 	};
 }
 
-/** Fire-and-forget in-memory playback for callers that only want the message. */
+/** Queue PCM playback and return its message without waiting for the clip to finish. */
 export async function playPcmBuffer(
 	pcm: Buffer,
 	sampleRate = SAMPLE_RATE,
@@ -462,7 +461,7 @@ export interface SpeechJob {
 		pauseMs: number;
 	};
 	play: boolean;
-	/** Resolved at submit time (per-call > BREEZE_TTS_SAVE_OUTPUT > on). */
+	/** Resolved when submitted: per-call option, environment setting, then batch default. */
 	saveOutput: boolean;
 	background: boolean;
 	createdAt: number;
@@ -492,7 +491,7 @@ export interface SpeechRequest {
 	seed?: number;
 	play?: boolean;
 	background?: boolean;
-	/** Save output files for this call. Undefined uses the batch default (save on unless BREEZE_TTS_SAVE_OUTPUT is set falsy). */
+	/** Save files for this call. If unset, batch tools save unless BREEZE_TTS_SAVE_OUTPUT is set to a recognized false value. */
 	saveOutput?: boolean;
 }
 
@@ -589,7 +588,7 @@ function submitSpeechJob(request: SpeechRequest): SpeechJob {
 		pauseMs: number;
 	};
 	play?: boolean;
-	/** Save output files for this call. Undefined uses the batch default (save on unless BREEZE_TTS_SAVE_OUTPUT is set falsy). */
+	/** Save files for this call. If unset, batch tools save unless BREEZE_TTS_SAVE_OUTPUT is set to a recognized false value. */
 	saveOutput?: boolean;
 	/** per-piece voice labels for filenames and the manifest */
 	pieceLabels?: string[];

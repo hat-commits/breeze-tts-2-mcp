@@ -117,7 +117,7 @@ async function main(): Promise<void> {
 	const piecesNote =
 		job.pieces.length > 1 ? ` in ${job.pieces.length} sentence pieces` : "";
 	console.log(
-		`Spoke ${job.audioSeconds}s of audio${piecesNote}.\n${job.wavPath ? `Saved: ${job.wavPath}` : "Not saved (saveOutput is off)."}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\n${job.directiveNote}` : ""}`,
+		`Spoke ${job.audioSeconds}s of audio${piecesNote}.\n${job.wavPath ? `Saved: ${job.wavPath}` : "Output was not saved (saving is off)."}\n${job.playbackNote ?? "Playback was queued."}${job.directiveNote ? `\n${job.directiveNote}` : ""}`,
 	);
 }
 

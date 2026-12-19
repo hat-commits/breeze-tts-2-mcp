@@ -10,11 +10,11 @@
 </head>
 <body>
 <h1>Breeze TTS streaming</h1>
-<p class="muted">Text is sent incrementally to Breeze. PCM audio is streamed back to this page and played as it arrives. The MCP server saves a complete WAV artifact only when the save checkbox below is checked (sessions save off by default).</p>
+<p class="muted">Send text fragments to Breeze as you go. Audio plays on this page as it arrives. Select the checkbox below to save a WAV on the server; sessions do not save by default.</p>
 <div id="status" class="status">Disconnected</div>
 <fieldset>
 <legend>Connect and choose a voice</legend>
-<label for="token">Browser access token <span class="muted">(only needed when configured by the server)</span></label>
+<label for="token">Browser access token <span class="muted">(only needed if the server requires one)</span></label>
 <input id="token" type="password" autocomplete="current-password" placeholder="Token is never sent in the URL">
 <label for="voice">Saved voice ID <span class="muted">(leave blank to use the server default)</span></label>
 <input id="voice" maxlength="64" placeholder="default">
@@ -96,15 +96,15 @@
       if (message.type === 'authorized') { authorized = true; $('start').disabled = false; setStatus('Authorized. Start a speech session.'); return; }
       if (message.type === 'started') {
         sessionId = message.sessionId; sampleRate = message.sample_rate || 24000; terminal = false; receivedBytes = 0; pendingByte = null;
-        try { await ensureAudio(); } catch (error) { log(`Tap Start again to allow audio playback: ${error}`); }
+        try { await ensureAudio(); } catch (error) { log(`Browser audio playback could not start: ${error}`); }
         setReady(true); $('start').disabled = true; setStatus(`Session ${sessionId} · generating`); log(`Session started at ${sampleRate} Hz.`); return;
       }
       if (message.type === 'accepted') { setStatus(`Session ${sessionId} · ${message.textChars} characters sent`); return; }
       if (message.type === 'instruction_set') { log('Delivery updated for subsequent pieces.'); return; }
       if (message.type === 'done' || message.type === 'cancelled') {
         terminal = true; setReady(false); $('start').disabled = !authorized; $('connect').disabled = false;
-        setStatus(`Session ${message.type} · ${(message.duration || 0).toFixed(2)} seconds · ${message.fileAvailable ? 'WAV saved by server' : 'no audio artifact'}`);
-        log(message.type === 'done' ? 'Session finished.' : message.saveOutput === false ? 'Generation cancelled; received audio was discarded (not saved).' : 'Generation cancelled; received audio is kept.'); return;
+        setStatus(`Session ${message.type} · ${(message.duration || 0).toFixed(2)} seconds · ${message.fileAvailable ? 'WAV saved on server' : 'no WAV saved'}`);
+        log(message.type === 'done' ? 'Session finished.' : message.saveOutput === false ? 'Generation cancelled; received audio was discarded (not saved).' : 'Generation cancelled; any received audio was kept.'); return;
       }
       if (message.type === 'error') { log(`Error: ${message.message}`); setStatus(`Session error: ${message.message}`); return; }
       log(JSON.stringify(message));

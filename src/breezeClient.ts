@@ -86,20 +86,20 @@ export function pcmToWav(
 
 export interface GeneratedClip {
 	pcm: Buffer;
-	/** Absent when saving was disabled for this generation (saveOutput off). */
+	/** Undefined when this generation did not save a WAV. */
 	wavPath?: string;
 	audioSeconds: number;
 	pieceCount: number;
-	/** Present only for savePieces script jobs (saveOutput on). */
+	/** Set only when a script job saves its per-piece files. */
 	jobFolder?: string;
 	pieceFiles?: string[];
 }
 
 /**
  * Generate speech for `pieces` (already sentence-chunked by the caller),
- * joining the streamed PCM with silence gaps and saving a WAV to the work
- * dir — unless saveOutput resolves off, in which case nothing is written
- * and the caller plays the returned in-memory PCM.
+ * joining the streamed PCM with silence gaps and saving a WAV to the work dir.
+ * If `saveOutput` resolves to false, no files are written and the caller can
+ * play the returned PCM from memory.
  */
 export interface SpeechPiece {
 	text: string;
@@ -123,9 +123,10 @@ export async function generateSpeech(
 		/** write per-piece wavs + transcript + manifest into a job folder */
 		savePieces?: boolean;
 		/**
-		 * Persist output files (joined WAV, transcript, per-piece artifacts).
-		 * Undefined uses the batch default: on unless BREEZE_TTS_SAVE_OUTPUT
-		 * is set to a falsy value; false writes nothing, wavPath undefined.
+		 * Save the WAV, transcript, and any per-piece files.
+		 * If unset, batch calls save unless BREEZE_TTS_SAVE_OUTPUT is set to a
+		 * recognized false value. When false, no files are written and wavPath
+		 * is undefined.
 		 */
 		saveOutput?: boolean;
 		/** light RMS matching across pieces (gain-only, capped) */
@@ -213,9 +214,8 @@ export async function generateSpeech(
 	joinedParts.push(silenceFor(gapBefore[normalized.length]));
 	const pcm = Buffer.concat(joinedParts);
 
-	// layout: <workDir>/<YYYY-MM-DD>/ and script jobs get a subfolder;
-	// saveOutput off writes nothing at all (joined WAV, pieces, manifest,
-	// transcript) and the caller plays the in-memory PCM instead
+	// layout: <workDir>/<YYYY-MM-DD>/ and script jobs get a subfolder
+	// When saving is off, write no files; the caller plays the PCM from memory.
 	const saveOutput = resolveSaveOutput(options.saveOutput, "batch");
 	const savePieces = saveOutput && options.savePieces === true;
 	const day = new Date();
@@ -310,13 +310,13 @@ function resolveWorkDir(): string {
 const SAVE_OUTPUT_TRUTHY = new Set(["1", "true", "yes", "on"]);
 const SAVE_OUTPUT_FALSY = new Set(["0", "false", "no", "off"]);
 
-/** Which output surface a save decision belongs to (drives the unset-env default). */
+/** The request type used to choose the default when no save setting is set. */
 export type SaveSurface = "batch" | "streaming";
 
 /**
- * Explicit BREEZE_TTS_SAVE_OUTPUT override, if set to a recognized value.
- * Unset, empty, or unrecognized values are not an override (undefined) and
- * fall through to the surface default.
+ * Return the BREEZE_TTS_SAVE_OUTPUT override when it has a recognized value.
+ * Return undefined for an unset, empty, or unrecognized value so the caller
+ * can use the default for its request type.
  */
 function saveOutputEnvOverride(): boolean | undefined {
 	const raw = process.env.BREEZE_TTS_SAVE_OUTPUT?.trim().toLowerCase();
@@ -327,15 +327,15 @@ function saveOutputEnvOverride(): boolean | undefined {
 }
 
 /**
- * Global save default, read per call like resolveWorkDir. A recognized
- * BREEZE_TTS_SAVE_OUTPUT value wins on every surface; otherwise batch
- * calls save on and streaming sessions save off.
+ * Return the default for the request type.
+ * A recognized BREEZE_TTS_SAVE_OUTPUT value overrides it. Otherwise, batch
+ * calls save and streaming sessions do not.
  */
 export function saveOutputDefault(surface: SaveSurface = "batch"): boolean {
 	return saveOutputEnvOverride() ?? surface === "batch";
 }
 
-/** Per-call explicit choice wins, then the env override, then the surface default. */
+/** Resolve in order: per-call choice, environment override, then request default. */
 export function resolveSaveOutput(explicit?: boolean, surface: SaveSurface = "batch"): boolean {
 	return explicit ?? saveOutputDefault(surface);
 }

@@ -13,13 +13,13 @@ export interface StreamingWavOptions {
 }
 
 export interface FinalizedAudio {
-	/** Absent when the writer intentionally retained nothing (saveOutput off). */
+	/** Undefined when saving is off and the writer retained no WAV. */
 	wavPath?: string;
 	bytes: number;
 	audioSeconds: number;
 }
 
-/** The slice of writer behavior speech sessions rely on, file-backed or not. */
+/** Methods shared by writers that save session audio and writers that discard it. */
 export interface SessionAudioWriter {
 	readonly bytesWritten: number;
 	append(chunk: Buffer): Promise<void>;
@@ -28,9 +28,9 @@ export interface SessionAudioWriter {
 }
 
 /**
- * Sink writer for sessions with saving disabled: enforces the same byte limit
- * and incomplete-sample rules as the file writer, but retains nothing — audio
- * still flows to live playback/browser listeners through the session manager.
+ * Use this writer when saving is disabled. It enforces the same byte limit
+ * and sample rules as the file writer but stores no audio. The session manager
+ * can still send chunks to live playback and browser listeners.
  */
 export class DiscardWavWriter implements SessionAudioWriter {
 	private readonly limit: number;
@@ -125,7 +125,7 @@ export class StreamingWavWriter {
 		return this.byteLength / 2 / 24_000;
 	}
 
-	/** Queue a chunk write; promises preserve write errors and provide backpressure to the caller. */
+	/** Queue a chunk for writing. The promise reports write errors and applies backpressure. */
 	append(chunk: Buffer): Promise<void> {
 		if (this.finalized) return Promise.reject(new Error("WAV writer is already finalized"));
 		if (this.failed) return Promise.reject(this.failed);

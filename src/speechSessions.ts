@@ -16,9 +16,9 @@ const IDLE_MS = envInt("BREEZE_TTS_SESSION_IDLE_MS", 10 * 60_000, 250, 24 * 60 *
 type PlaybackMode = "stream" | "after";
 
 /**
- * Server-wide bypass for the playbackMode "after" + save-off rejection,
- * set from the server launch flag --ephemeral-after-playback. Per-session
- * ephemeralAfterPlayback options can also enable it for one session.
+ * Allow sessions to use after-playback when saving is off. Enable it for all
+ * sessions with `--ephemeral-after-playback`, or set `ephemeralAfterPlayback`
+ * for one session.
  */
 let ephemeralAfterPlaybackAllowed = false;
 export function setEphemeralAfterPlaybackAllowed(allowed: boolean): void {
@@ -46,7 +46,7 @@ interface ManagedSession {
 	play: boolean;
 	playbackMode: PlaybackMode;
 	saveOutput: boolean;
-	/** True when a temp file is written solely for after-playback (save off + bypass). */
+	/** True when after-playback uses a temporary WAV instead of a saved file. */
 	ephemeral: boolean;
 	breeze: BreezeWebSocketSession;
 	writer: SessionAudioWriter;
@@ -93,13 +93,18 @@ export interface SessionSnapshot {
 export interface StartSessionOptions extends BreezeSessionOptions {
 	play?: boolean;
 	playbackMode?: PlaybackMode;
-	/** Persist the session WAV. Streaming sessions save off by default unless BREEZE_TTS_SAVE_OUTPUT is set truthy. */
+	/**
+	 * Save the session WAV. An explicit value overrides the default. If unset,
+	 * streaming sessions save only when BREEZE_TTS_SAVE_OUTPUT has a recognized
+	 * truthy value.
+	 */
 	saveOutput?: boolean;
 	/**
-	 * Allow playbackMode "after" while saveOutput is off: audio is written to
-	 * an ephemeral temp file, played, then deleted (each such generation is
-	 * printed to the console). Without this (or the server-wide
-	 * --ephemeral-after-playback launch flag) the combination is rejected.
+	 * Allow `playbackMode: "after"` when `saveOutput` is false. With local
+	 * playback enabled, the server writes a temporary WAV, logs its path, plays
+	 * it, then deletes it. Without this option or the server's
+	 * `--ephemeral-after-playback` flag, a session with saving disabled that
+	 * uses `"after"` is rejected.
 	 */
 	ephemeralAfterPlayback?: boolean;
 }
@@ -117,11 +122,12 @@ export async function startSpeechSession(options: StartSessionOptions = {}): Pro
 	const ephemeral = !saveOutput && playbackMode === "after" && ephemeralBypass;
 	if (!saveOutput && playbackMode === "after" && !ephemeral) {
 		throw new Error(
-			"playbackMode 'after' requires a saved WAV file, but saving is off for this session " +
-			"(streaming sessions save off by default; resolved saveOutput=false). Use playbackMode 'stream', " +
-			"pass saveOutput: true (or set BREEZE_TTS_SAVE_OUTPUT=1), or " +
-			"bypass with ephemeralAfterPlayback (streaming client: --ephemeral-after-playback; server: " +
-			"launch with --ephemeral-after-playback) to play from a temporary file deleted after playback.",
+			"playbackMode 'after' needs a saved WAV, but saving is off for this session. " +
+			"Streaming sessions do not save by default. Set playbackMode to 'stream', set " +
+			"saveOutput to true (or BREEZE_TTS_SAVE_OUTPUT=1), or enable ephemeralAfterPlayback. " +
+			"Set ephemeralAfterPlayback: true for this session, or use --ephemeral-after-playback " +
+			"with the streaming client or server command to allow temporary WAVs for all sessions. " +
+			"When playback is enabled, the server deletes the temporary WAV after playback.",
 		);
 	}
 	pendingStarts += 1;
@@ -226,12 +232,12 @@ export async function endSpeechSession(id: string, finalText?: string): Promise<
 				: `Live player unavailable${record.playback.playerName ? ` (${record.playback.playerName} does not accept raw PCM)` : ""}; ${result.wavPath ? "saved WAV is ready." : "the audio was not saved."}`;
 		} else if (record.play && record.playbackMode === "after") {
 			if (!result.wavPath) {
-				// Unreachable given the start-time rejection, kept as a guard.
+				// Keep this check in case the start-time validation is bypassed.
 				record.playbackNote = "Playback skipped: no saved or ephemeral file is available.";
 			} else if (record.ephemeral) {
 				const ephemeralPath = result.wavPath;
 				const queued = await queueWavFile(ephemeralPath);
-				record.playbackNote = `${queued.message} (ephemeral temporary file; deleted after playback)`;
+				record.playbackNote = `${queued.message} (temporary WAV removed after playback)`;
 				void queued.lifecycle
 					.then(async () => {
 						await fs.rm(path.dirname(ephemeralPath), { recursive: true, force: true });
@@ -266,7 +272,7 @@ export async function cancelSpeechSession(id: string): Promise<SessionSnapshot> 
 		const output = await record.writer.finalize(record.sampleRate);
 		record.audioSeconds = output.audioSeconds;
 		if (record.ephemeral && output.wavPath) {
-			// No after-playback on cancel: the temp file goes away immediately.
+			// Skip after-playback when cancelled; remove the temporary WAV now.
 			logEphemeralGeneration(record.id, output.wavPath, output.bytes, "(session cancelled; temporary file deleted)");
 			await fs.rm(path.dirname(output.wavPath), { recursive: true, force: true });
 		} else {

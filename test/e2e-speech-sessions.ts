@@ -95,8 +95,8 @@ try {
 	});
 	assert.match(example.stdout, /Saved: .+audio\.wav/);
 
-	// Without --save-output the example client now runs save-off by default:
-	// streamed playback still happens, but no WAV is kept on the server.
+	// Without --save-output, the client does not save by default. Playback
+	// still streams, but the server does not keep a WAV.
 	const exampleDefault = await execFileAsync(process.execPath, [
 		"--import", "tsx", "examples/streaming-client.ts", "--text", "Example client, default saving.", "--no-play",
 	], {
@@ -110,7 +110,7 @@ try {
 			BREEZE_TTS_PLAYER: "/bin/true",
 		},
 	});
-	assert.match(exampleDefault.stdout, /Not saved \(saveOutput is off\)\./);
+	assert.match(exampleDefault.stdout, /Output was not saved \(saving is off\)\./);
 	assert.doesNotMatch(exampleDefault.stdout, /Saved: .+audio\.wav/);
 	console.log("MCP_SPEECH_SESSION_E2E_OK");
 } finally {
