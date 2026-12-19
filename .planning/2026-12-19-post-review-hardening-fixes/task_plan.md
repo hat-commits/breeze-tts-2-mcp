@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Phase 6: process-lifetime cast-voice cache in `speakScript` (keyed by name+description, validated against fresh library, invalidated on `deleteVoice`).
+Phase 7: fail-fast server CLI args (exit 2 + usage before bootstrap) and env normalization (`BREEZE_TTS_URL` trailing slash/path handling).
 
 ## Current Phase
 
-Phase 6 — speakScript cast-voice cache
+Phase 7 — Fail-fast server args & env normalization
 
 ## Phases
 
@@ -58,16 +58,16 @@ Phase 6 — speakScript cast-voice cache
 
 ### Phase 6: speakScript Cast-Voice Cache
 
-- [ ] `src/server.ts`: module-level cast cache (name + description -> engine voice id) reused only when the id is still present in the freshly listed library; `deleteVoice` invalidates entries pointing at the deleted id; cast report notes cache reuse; repeat/background scripts no longer re-pay design generations inline
-- [ ] Test: fake HTTP engine counting design generations across two sequential `speakScript` calls with the same missing cast member — second call designs zero new voices (extend the `test/e2e-speech-sessions.ts` fake HTTP server with speech + register endpoints)
-- **Status:** in_progress
+- [x] `src/server.ts`: module-level cast cache (name + description -> engine voice id) reused only when the id is still present in the freshly listed library; `deleteVoice` invalidates entries pointing at the deleted id; cast report notes cache reuse; repeat/background scripts no longer re-pay design generations inline
+- [x] Test: fake HTTP engine counting design generations across two sequential `speakScript` calls with the same missing cast member — second call designs zero new voices (extend the `test/e2e-speech-sessions.ts` fake HTTP server with speech + register endpoints)
+- **Status:** complete
 
 ### Phase 7: Fail-Fast Server Args & Env Normalization
 
 - [ ] `src/server.ts` `main()`: validate argv before bootstrap — known flags only (`--http [port]`, `--host value`, `--browser`, `--ephemeral-after-playback`); unknown flag, non-integer/out-of-range port (1–65535), `--http` followed by another flag, or `--host` without a value all fail fast with usage on stderr and exit code 2
 - [ ] `src/breezeClient.ts`: normalize `BREEZE_TTS_URL` once at load (trim whitespace, strip trailing slashes) so request paths never double-slash; keep `discoverWebSocketUrl` consistent
 - [ ] Tests: subprocess checks — unknown flag exits nonzero immediately with usage (does not fall through to stdio), `--http 99999` rejected, `--http --browser` rejected as missing port; trailing-slash `BREEZE_TTS_URL` still reaches the fake engine at single-slash paths
-- **Status:** pending
+- **Status:** in_progress
 
 ### Phase 8: Test Infrastructure, CI & Missing Coverage
 

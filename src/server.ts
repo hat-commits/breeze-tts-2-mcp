@@ -58,6 +58,20 @@ function log(...parts: unknown[]): void {
 	console.error("[breeze-tts-mcp]", ...parts);
 }
 
+/**
+ * Cast voices designed on the fly by speakScript, keyed by name + persona
+ * description. An entry is reused only while its engine id is still in the
+ * freshly listed voice library; deleteVoice invalidates eagerly. Without
+ * this, every script re-paid a design generation per missing cast member.
+ */
+const castVoiceCache = new Map<string, string>();
+
+function invalidateCastVoice(voiceId: string): void {
+	for (const [key, id] of castVoiceCache) {
+		if (id === voiceId) castVoiceCache.delete(key);
+	}
+}
+
 /** Result-line fragment for the save-on/save-off outcomes. */
 function savedNote(wavPath: string | undefined, saveOutput: boolean): string {
 	if (wavPath) return `Saved: ${wavPath}`;
@@ -676,6 +690,7 @@ server.registerTool(
 	async ({ voiceId }) => {
 		try {
 			await deleteVoiceEntry(voiceId);
+			invalidateCastVoice(voiceId);
 				return {
 					content: [
 						{
@@ -853,6 +868,18 @@ server.registerTool(
 								`voice "${name}" is not in the voice library and has no cast description to design it from`,
 							);
 						}
+						const cacheKey = JSON.stringify([name, description]);
+						const cachedId = castVoiceCache.get(cacheKey);
+						if (cachedId) {
+							if (library.has(cachedId)) {
+								resolved.set(name, cachedId);
+								castReport.push(
+									`reused cached cast voice "${name}" (${cachedId})`,
+								);
+								continue;
+							}
+							castVoiceCache.delete(cacheKey); // engine no longer has it; redesign below
+						}
 						const sample = cleanForSpeech(
 							`Hello. I am ${name}. This is how I will sound in your script.`,
 						);
@@ -866,6 +893,7 @@ server.registerTool(
 							seed,
 						});
 						const voice = await registerVoice({ wav: pcmToWav(clip.pcm) }, sample, "");
+						castVoiceCache.set(cacheKey, voice.id);
 						resolved.set(name, voice.id);
 						castReport.push(
 							`designed "${name}" on the fly (session-cached as ${voice.id})`,

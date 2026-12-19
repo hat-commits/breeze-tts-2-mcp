@@ -73,6 +73,15 @@ Use this file as the chronological record of work performed, files changed, vali
 **Tests:**
 - `test/split-textclean.test.ts` (new): abbreviations/decimals/initialisms, CJK terminators, paren-tag protection, paragraph forcing, bullet/numbered segmentation, hard split (cap + rejoin identity), giant-word exception, and `cleanForSpeech` fences/links/images/entities/emphasis incl. the mid-word `2*3*4 → 234` lock-in and snake_case survival. `SPLIT_TEXTCLEAN_OK`; `SAVE_OUTPUT_OK`, `SERVER_TOOLS_OK`, `SPEECH_SESSIONS_OK` re-verified.
 
+
+## Phase 6 session (2026-12-19): speakScript cast-voice cache — complete
+
+**Code changes:**
+- `src/server.ts`: module-level `castVoiceCache` keyed by `JSON.stringify([name, description])` → engine voice id. `speakScript` reuses an entry only when the id is still in the freshly listed library (stale entries evicted and redesigned); cast report notes `reused cached cast voice "name" (id)`. `deleteVoice` calls `invalidateCastVoice()` to drop entries for the deleted id. Repeat scripts no longer re-pay a design generation + registration per missing cast member.
+
+**Tests:**
+- `test/cast-cache.test.ts` (new): stateful fake engine counting design generations (speech POSTs without `voice_id=`) and registrations across four sequential performances — design once, cache reuse, persona-change redesign, delete-then-redesign. `CAST_CACHE_OK`; `SERVER_TOOLS_OK` re-verified.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -82,11 +91,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 5 complete; starting Phase 6 (cast cache) |
+| Where am I? | Phase 6 complete; starting Phase 7 (fail-fast args) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Phases 1–5 done: decisions through text pipeline cap |
+| What have I done? | Phases 1–6 done: decisions through cast cache |
 
 ---
 
