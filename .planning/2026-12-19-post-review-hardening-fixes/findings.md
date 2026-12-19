@@ -99,3 +99,5 @@ Evidence from the static review (no code was changed during the review):
 ---
 
 *Update this file regularly during research so important evidence remains available after context changes.*
+
+- Formatter/lint: DEFERRED (Phase 9, per Phase 1 confirmation). No Prettier/ESLint config added; the tree keeps its existing hand style. Revisit as a standalone one-time reformat commit if desired.

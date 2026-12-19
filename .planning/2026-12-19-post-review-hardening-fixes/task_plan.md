@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Phase 9: refresh README (Tests/tool docs), `prepack` build-on-publish, remove `test/` from shipped `dist/`. Final verification pass.
+Plan complete (9/9). Final: review branch diff, run `npm test` + `npm run typecheck`, open PR.
 
 ## Current Phase
 
-Phase 9 — Documentation & packaging
+Complete — all phases done
 
 ## Phases
 
@@ -78,10 +78,10 @@ Phase 9 — Documentation & packaging
 
 ### Phase 9: Documentation & Packaging
 
-- [ ] `README.md` Tests section rewritten: table of suites with command, engine required or hermetic, and what each covers; correct the `test:e2e` description; CLI section reflects dropped `--background`/`--jobs`
-- [ ] Packaging: `tsconfig.build.json` excluding tests for the shipped build (build script uses it), a `typecheck` script covering tests via the existing tsconfig, `prepack` build (per Phase 1 decision); verify `npm pack` contents contain `dist` without compiled tests and bins resolve from a clean tree
-- [ ] Formatter/lint only if Phase 1 decided to include it; otherwise record the deferral in findings.md
-- **Status:** in_progress
+- [x] `README.md` Tests section rewritten: table of suites with command, engine required or hermetic, and what each covers; correct the `test:e2e` description; CLI section reflects dropped `--background`/`--jobs`
+- [x] Packaging: `tsconfig.build.json` excluding tests for the shipped build (build script uses it), a `typecheck` script covering tests via the existing tsconfig, `prepack` build (per Phase 1 decision); verify `npm pack` contents contain `dist` without compiled tests and bins resolve from a clean tree
+- [x] Formatter/lint only if Phase 1 decided to include it; otherwise record the deferral in findings.md
+- **Status:** complete
 
 ## Key Questions
 

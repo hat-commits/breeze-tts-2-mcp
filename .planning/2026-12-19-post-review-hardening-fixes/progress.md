@@ -107,6 +107,16 @@ Use this file as the chronological record of work performed, files changed, vali
 
 **Validation:** full `npm test` green locally in ~26s (all 13 suites); `npm ci --dry-run` confirms lockfile sync for CI.
 
+
+## Phase 9 session (2026-12-19): documentation & packaging — complete (plan 9/9)
+
+**Code changes:**
+- `tsconfig.build.json` (src-only) behind `npm run build`; `typecheck` script (`tsc -p tsconfig.json --noEmit`) still covers tests; `prepack` runs the build so `npm pack`/`publish` from a clean tree always ships working bins. Verified: tarball contains `dist/` with no compiled tests (0 test files), and both bins run from a clean extraction with production deps (`server --help` exit 0, bogus arg exit 2, `cli --background` rejected).
+- `README.md`: Tests section rewritten — `npm test` / `test:live` / `typecheck` commands, per-suite coverage table (hermetic vs live), corrected `test:e2e` description.
+- Formatter/lint: deferred per Phase 1 confirmation (recorded in findings.md); no config added.
+
+**Validation:** full `npm test` green under the new build config (~25s, all 13 hermetic suites), `npm run bundle` OK, `npm run typecheck` OK.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -116,11 +126,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 8 complete; starting Phase 9 (docs/packaging) |
+| Where am I? | Phase 9 complete — plan finished (9/9 phases) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Phases 1-8 done: decisions through test infra/CI |
+| What have I done? | All 9 phases complete: hardening fixes for review items 1, 3, 4, 6, 7, 8, 10, 11, 13, 14 |
 
 ---
 

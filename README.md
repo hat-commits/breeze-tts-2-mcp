@@ -245,13 +245,44 @@ still finish aloud over the next clip.
 
 ## Tests
 
+CI (GitHub Actions, Node 20 + 22) runs the hermetic suite on every push/PR:
+
 ```
-npx tsx test/playback-lock.test.ts   # cross-process lock: contend + crash recovery (no sound)
-BREEZE_TTS_PLAYER=/bin/true npm run test:e2e
+npm test            # build + all hermetic suites (no engine, no sound)
+npm run test:live   # engine-dependent scripts (needs a running Breeze server)
+npm run typecheck   # tsc --noEmit over src + test
 ```
 
-Spawns the server over stdio, drives it as a real MCP client, and cycles the
-full voice lifecycle against the live Breeze server.
+The hermetic suites fake the engine (HTTP/WebSocket) and use a silent fake
+player, so they run anywhere:
+
+| Suite | Covers |
+|---|---|
+| `test/save-output.test.ts` | save on/off matrix: env, per-call, batch/streaming defaults, CLI flags |
+| `test/speech-sessions.test.ts` | streaming session lifecycle, listener isolation |
+| `test/streaming-wav.test.ts` | streaming WAV writer |
+| `test/breeze-websocket.test.ts` | engine WS protocol; send-failure recovery |
+| `test/playback-lock.test.ts` | cross-process playback lock: contention + crash recovery |
+| `test/playback-resilience.test.ts` | lock-timeout recovery, hung-player watchdog, streaming gap watchdog |
+| `test/split-textclean.test.ts` | sentence splitting caps, speech-text cleanup |
+| `test/browser-bridge.test.ts` | browser bridge incl. auth (close 1008) and Origin (403) failures |
+| `test/session-limits.test.ts` | `MAX_ACTIVE`, session text cap, idle-timeout cancel |
+| `test/server-tools.test.ts` | every MCP tool's success/error contract (`isError`) vs a fake engine |
+| `test/cast-cache.test.ts` | designed cast voices reused across scripts |
+| `test/server-args.test.ts` | launch-arg validation (exit 2 + usage), `BREEZE_TTS_URL` normalization |
+| `test/e2e-speech-sessions.ts` | full MCP-over-stdio session flow against a mock engine |
+
+Live scripts (run manually with the engine up; `npm run test:live` chains
+them, or use `npm run test:e2e` for just the first):
+
+| Script | Covers |
+|---|---|
+| `test/e2e.ts` | spawns the server over stdio, drives it as a real MCP client, cycles the full voice lifecycle against the live Breeze server |
+| `test/e2e-http.ts` | Streamable HTTP transport end to end |
+| `test/speak-semantics.ts` | blocking-vs-background `speak` semantics |
+| `test/speakscript.ts` | `{voice}` carry-mode parsing + `speakScript` integration |
+| `test/directives.ts` | directive parser semantics + exact pause playback |
+| `test/prod-smoke.ts` | drives the built `dist` binary over stdio like a real MCP host |
 
 ## Future work
 
