@@ -13,7 +13,7 @@ wss.on("connection", (socket, request) => {
 	socket.send(JSON.stringify({
 		type: "ready",
 		sample_rate: 24000,
-		format: request.url === "/bad-format" ? "pcm_f32le" : "pcm_s16le",
+		format: request.url === "/bad-format" ? "pcm_f32le" : request.url === "/short-format" ? "s16le" : "pcm_s16le",
 	}));
 	socket.on("message", (payload, isBinary) => {
 		assert.equal(isBinary, false, "client control frames must be text");
@@ -59,6 +59,11 @@ try {
 	await session.end("Goodbye.");
 	assert.equal(session.state, "done");
 	assert.deepEqual(received.map((message) => message.type), ["start", "text", "instruction", "end"]);
+
+	const aliasFormat = await BreezeWebSocketSession.connect({ url: `${url}/short-format` });
+	assert.equal(aliasFormat.state, "ready");
+	assert.equal(aliasFormat.format, "pcm_s16le", "s16le must normalize to the supported PCM format");
+	await aliasFormat.close();
 
 	const discovered = await discoverWebSocketUrl("http://localhost:1923", async () => new Response(
 		JSON.stringify({ status: "ok", ws_port: 2999 }),

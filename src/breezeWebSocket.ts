@@ -250,12 +250,14 @@ export class BreezeWebSocketSession extends EventEmitter {
 		if (message.type === "ready") {
 			const sampleRate = message.sample_rate;
 			const format = message.format;
-			if (!Number.isInteger(sampleRate) || (sampleRate as number) < 8_000 || (sampleRate as number) > 192_000 || format !== "pcm_s16le") {
+			if (!Number.isInteger(sampleRate) || (sampleRate as number) < 8_000 || (sampleRate as number) > 192_000 || (format !== "pcm_s16le" && format !== "s16le")) {
 				this.fail(new Error("Breeze WebSocket ready message has invalid sample_rate or format"));
 				return;
 			}
 			this.sampleRateValue = sampleRate as number;
-			this.formatValue = format;
+			// Breeze builds may label the same signed 16-bit little-endian PCM
+			// stream as either `s16le` or `pcm_s16le`.
+			this.formatValue = "pcm_s16le";
 			this.stateValue = "ready";
 			this.emit("ready", message);
 		} else if (message.type === "error") {

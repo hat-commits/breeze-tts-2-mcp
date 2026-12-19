@@ -4,10 +4,10 @@
 Expose Breeze server WebSocket session capabilities through the MCP server and deliver generated audio incrementally with bounded resources, cancellation, usable progress, and a final WAV artifact while preserving existing tools.
 
 ## Next Step
-Add an opt-in same-origin browser endpoint that can send text/control frames to a speech session and receive PCM frames directly for immediate browser playback.
+No planned work remains for the merged browser-bridge feature. Follow-up compatibility fix accepts Breeze's `s16le` ready-frame label as an alias for `pcm_s16le`.
 
 ## Current Phase
-Phase 6
+Complete (Phase 6 plus Breeze format-label compatibility follow-up)
 
 ## Phases
 
@@ -44,7 +44,7 @@ Phase 6
 - [x] Test chunk alignment/order, output WAV integrity, size limits, cleanup, and file-backed output
 - [x] Add MCP integration test using mock HTTP/WebSocket Breeze services (live GPU/server test remains opt-in and was not run)
 - [x] Update README with required server support, API lifecycle, progress/audio delivery, limits, and client compatibility
-- [ ] Run final build, focused and regression tests; review diff and report any unrun live checks
+- [x] Run final build, focused and regression tests; review diff and report any unrun live checks
 - **Status:** complete
 
 ### Phase 6: Browser Streaming Bridge
