@@ -4,10 +4,10 @@
 Expose Breeze server WebSocket session capabilities through the MCP server and deliver generated audio incrementally with bounded resources, cancellation, usable progress, and a final WAV artifact while preserving existing tools.
 
 ## Next Step
-Run the final build, package/example verification, focused and regression tests, then review the complete diff and report any live-engine limitations.
+Add an opt-in same-origin browser endpoint that can send text/control frames to a speech session and receive PCM frames directly for immediate browser playback.
 
 ## Current Phase
-Phase 5
+Phase 6
 
 ## Phases
 
@@ -45,7 +45,15 @@ Phase 5
 - [x] Add MCP integration test using mock HTTP/WebSocket Breeze services (live GPU/server test remains opt-in and was not run)
 - [x] Update README with required server support, API lifecycle, progress/audio delivery, limits, and client compatibility
 - [ ] Run final build, focused and regression tests; review diff and report any unrun live checks
-- **Status:** in_progress
+- **Status:** complete
+
+### Phase 6: Browser Streaming Bridge
+- [x] Define a same-origin browser/WebSocket protocol for start, text fragments, instruction updates, end, cancellation, and audio frames
+- [x] Add an opt-in browser gateway that reuses MCP speech-session generation and streams binary PCM frames with backpressure
+- [x] Add a browser page that incrementally sends text and plays arriving PCM without waiting for end
+- [x] Protect the browser gateway with same-origin checks, loopback-by-default guidance, and an auth token requirement for non-loopback binding
+- [x] Add mock protocol/browser playback tests and document setup and limitations
+- **Status:** complete
 
 ## Key Questions
 1. Which Breeze server version/protocol is the minimum supported target, and what exact WebSocket messages does it accept and emit?

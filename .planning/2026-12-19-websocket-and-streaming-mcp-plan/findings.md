@@ -69,6 +69,14 @@
 - `hono@4.13.13` (moderate): mount/router middleware bypass, CSRF check gap, form-validation gap, and CSS injection issues, GHSA-4m76-xfj5-7975, GHSA-h7mg-cq63-vhpq, GHSA-46wx-v44x-9hh2, GHSA-4h7h-rv7c-7m2v, GHSA-3gg2-335m-rxc6.
 - `npm explain` traced the vulnerable nodes to the MCP SDK's Express/Hono/validation/child-process dependency graph. In response to the user's request, package.json overrides and package-lock now pin the minimum fixed releases: `cross-spawn@7.1.1`, `body-parser@2.4.0`, `@hono/node-server@2.1.6`, `fast-uri@3.1.9`, and `hono@4.13.16`. `npm audit --omit=dev` now reports zero production vulnerabilities. Full audit retains a low severity development-only esbuild Windows dev-server advisory.
 
+### Follow-up: browser streamed playback and input
+- User wants browser playback/sending to stream before `endSpeechSession`; ordinary MCP tool results remain unsuitable for audio frames.
+- Planned extension: an opt-in same-origin browser WebSocket gateway, enabled only in the HTTP server mode, that reuses the existing process-local speech session service. One gateway socket owns one session, sends text/control messages, receives binary PCM messages, and closes/cancels its session on disconnect.
+- Browser control protocol: `start`, `text`, `instruction`, `end`, `cancel`; server text frames communicate ready/auth, started, accepted, instruction_set, done/cancelled/error; server binary frames contain headerless s16le PCM at sample_rate in started.
+- Browser UI schedules PCM chunks through Web Audio as they arrive; already received audio remains playable if the session is cancelled. Final WAV remains saved by existing session writer.
+- Use same-origin Origin/Host validation. Bind loopback by default; require a configured browser token for non-loopback HTTP bind, and authenticate before any speech commands. Do not put the token in the URL.
+- Existing MCP session tools and browser bridge are separate controls over the shared manager. This preserves the MCP boundary while providing a direct browser WebSocket audio channel.
+
 ## Issues Encountered
 | Issue | Resolution |
 |-------|------------|
