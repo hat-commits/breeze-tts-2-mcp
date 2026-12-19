@@ -1077,29 +1077,109 @@ async function bootstrapDefaultVoice(): Promise<void> {
 	);
 }
 
+const SERVER_USAGE = `Usage: breeze-tts-mcp [--http [PORT]] [--host HOST] [--browser] [--ephemeral-after-playback]
+  --http [PORT]                 serve Streamable HTTP MCP on PORT (default 8123)
+  --host HOST                   bind host for HTTP mode (default 127.0.0.1); implies --http
+  --browser                     serve the browser streaming page (requires --http or --host)
+  --ephemeral-after-playback    allow temp-file after-playback for save-off sessions
+With no flags the server speaks MCP over stdio. Engine connection via
+BREEZE_TTS_URL / BREEZE_TTS_WS_URL / BREEZE_TTS_VOICE (see README).`;
+
+interface ServerArgs {
+	http: boolean;
+	port: number;
+	host: string;
+	browser: boolean;
+	ephemeralAfterPlayback: boolean;
+}
+
+/**
+ * Strict launch-arg parsing: anything unrecognized is a usage error
+ * (stderr + exit 2) instead of silently falling through to stdio mode.
+ * Also catches the classic traps: `--http` followed by another flag,
+ * out-of-range ports, and `--host` without its value.
+ */
+function parseServerArgs(argv: string[]): ServerArgs | "help" {
+	const fail = (message: string): never => {
+		console.error(`Error: ${message}\n\n${SERVER_USAGE}`);
+		process.exit(2);
+	};
+	const parsed: ServerArgs = {
+		http: false,
+		port: 8123,
+		host: "127.0.0.1",
+		browser: false,
+		ephemeralAfterPlayback: false,
+	};
+	let seenHttp = false;
+	let seenHost = false;
+	for (let index = 0; index < argv.length; index++) {
+		const arg = argv[index];
+		switch (arg) {
+			case "--help":
+			case "-h":
+				return "help";
+			case "--browser":
+				parsed.browser = true;
+				break;
+			case "--ephemeral-after-playback":
+				parsed.ephemeralAfterPlayback = true;
+				break;
+			case "--http": {
+				if (seenHttp) fail("--http may only be given once");
+				seenHttp = true;
+				parsed.http = true;
+				const next = argv[index + 1];
+				if (next !== undefined && next.startsWith("--")) {
+					fail("--http expects a port number (or no value for the default 8123)");
+				}
+				if (next !== undefined) {
+					index++;
+					if (!/^\d+$/.test(next) || Number(next) < 1 || Number(next) > 65535) {
+						fail(`--http port must be an integer 1-65535, got: ${next}`);
+					}
+					parsed.port = Number(next);
+				}
+				break;
+			}
+			case "--host": {
+				if (seenHost) fail("--host may only be given once");
+				seenHost = true;
+				const next = argv[index + 1];
+				if (next === undefined || next.startsWith("--")) {
+					fail("--host expects a value");
+				}
+				parsed.host = next;
+				parsed.http = true;
+				index++;
+				break;
+			}
+			default:
+				fail(`unknown argument: ${arg}`);
+		}
+	}
+	if (parsed.browser && !parsed.http) {
+		fail("--browser requires --http (or --host) mode");
+	}
+	return parsed;
+}
+
 async function main(): Promise<void> {
+	const parsed = parseServerArgs(process.argv.slice(2));
+	if (parsed === "help") {
+		console.log(SERVER_USAGE);
+		return;
+	}
 	void bootstrapDefaultVoice().catch((error) => {
 		log("bootstrap failed:", error);
 	});
-	const args = process.argv.slice(2);
-	const httpIndex = args.indexOf("--http");
-	const browserEnabled = args.includes("--browser");
-	setEphemeralAfterPlaybackAllowed(args.includes("--ephemeral-after-playback"));
-	if (args.includes("--ephemeral-after-playback")) {
+	const browserEnabled = parsed.browser;
+	setEphemeralAfterPlaybackAllowed(parsed.ephemeralAfterPlayback);
+	if (parsed.ephemeralAfterPlayback) {
 		log("--ephemeral-after-playback: sessions with playbackMode 'after' and saving off will use a temporary file (each such generation is printed to the console; the file is deleted after playback)");
 	}
-	if (browserEnabled && httpIndex === -1 && !args.includes("--host")) {
-		throw new Error("--browser requires --http (or --host) mode");
-	}
-	if (httpIndex !== -1 || args.includes("--host")) {
-		const port = Number(args[httpIndex + 1] ?? "8123");
-		if (!Number.isFinite(port) || port <= 0) {
-			log("--http expects a port number");
-			process.exitCode = 1;
-			return;
-		}
-		const hostIndex = args.indexOf("--host");
-		const host = hostIndex !== -1 ? (args[hostIndex + 1] ?? "127.0.0.1") : "127.0.0.1";
+	if (parsed.http) {
+		const { port, host } = parsed;
 		if (browserEnabled) assertBrowserBindIsSafe(host);
 
 		// stateless mode: each request gets a fresh transport; no sessions to

@@ -6,11 +6,11 @@ Fix the agreed subset of the 2026-12-19 code-review findings (items 1, 3, 4, 6, 
 
 ## Next Step
 
-Phase 7: fail-fast server CLI args (exit 2 + usage before bootstrap) and env normalization (`BREEZE_TTS_URL` trailing slash/path handling).
+Phase 8: `npm test` aggregator for hermetic suites, GitHub Actions CI (Node 20/22), coverage for session limits / idle timeout / auth pass-through.
 
 ## Current Phase
 
-Phase 7 — Fail-fast server args & env normalization
+Phase 8 — Test infrastructure, CI & missing coverage
 
 ## Phases
 
@@ -64,17 +64,17 @@ Phase 7 — Fail-fast server args & env normalization
 
 ### Phase 7: Fail-Fast Server Args & Env Normalization
 
-- [ ] `src/server.ts` `main()`: validate argv before bootstrap — known flags only (`--http [port]`, `--host value`, `--browser`, `--ephemeral-after-playback`); unknown flag, non-integer/out-of-range port (1–65535), `--http` followed by another flag, or `--host` without a value all fail fast with usage on stderr and exit code 2
-- [ ] `src/breezeClient.ts`: normalize `BREEZE_TTS_URL` once at load (trim whitespace, strip trailing slashes) so request paths never double-slash; keep `discoverWebSocketUrl` consistent
-- [ ] Tests: subprocess checks — unknown flag exits nonzero immediately with usage (does not fall through to stdio), `--http 99999` rejected, `--http --browser` rejected as missing port; trailing-slash `BREEZE_TTS_URL` still reaches the fake engine at single-slash paths
-- **Status:** in_progress
+- [x] `src/server.ts` `main()`: validate argv before bootstrap — known flags only (`--http [port]`, `--host value`, `--browser`, `--ephemeral-after-playback`); unknown flag, non-integer/out-of-range port (1–65535), `--http` followed by another flag, or `--host` without a value all fail fast with usage on stderr and exit code 2
+- [x] `src/breezeClient.ts`: normalize `BREEZE_TTS_URL` once at load (trim whitespace, strip trailing slashes) so request paths never double-slash; keep `discoverWebSocketUrl` consistent
+- [x] Tests: subprocess checks — unknown flag exits nonzero immediately with usage (does not fall through to stdio), `--http 99999` rejected, `--http --browser` rejected as missing port; trailing-slash `BREEZE_TTS_URL` still reaches the fake engine at single-slash paths
+- **Status:** complete
 
 ### Phase 8: Test Infrastructure, CI & Missing Coverage
 
 - [ ] `package.json`: add `test` aggregator (build, then the hermetic suites sequentially: save-output, speech-sessions, streaming-wav, breeze-websocket, browser-bridge, playback-lock, mocked e2e-speech-sessions) and `test:live` for engine-dependent scripts (`e2e.ts`, `e2e-http.ts`, `speak-semantics.ts`, `speakscript.ts`, `directives.ts`, `prod-smoke.ts`); keep `test:e2e`/`test:browser` working as aliases or fold them in and update references
 - [ ] `.github/workflows/ci.yml`: on push/PR, matrix Node 20/22, `npm ci`, build, `npm test` (hermetic only; no engine/GPU)
 - [ ] New coverage: `saveVoice` tool via fake HTTP register capture (named, unnamed, invalid-name `isError`), `speakGuide` returns the shipped `skill/SKILL.md` in repo layout, browser auth failures (wrong token closes 1008; missing/bad Origin upgrade rejected 403), session limits (MAX_ACTIVE rejection, session text cap — subprocess with env since consts load at import; idle timeout cancels an idle session)
-- **Status:** pending
+- **Status:** in_progress
 
 ### Phase 9: Documentation & Packaging
 

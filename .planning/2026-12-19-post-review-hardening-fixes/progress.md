@@ -82,6 +82,16 @@ Use this file as the chronological record of work performed, files changed, vali
 **Tests:**
 - `test/cast-cache.test.ts` (new): stateful fake engine counting design generations (speech POSTs without `voice_id=`) and registrations across four sequential performances — design once, cache reuse, persona-change redesign, delete-then-redesign. `CAST_CACHE_OK`; `SERVER_TOOLS_OK` re-verified.
 
+
+## Phase 7 session (2026-12-19): fail-fast server args & env normalization — complete
+
+**Code changes:**
+- `src/server.ts`: strict `parseServerArgs()` runs before bootstrap — known flags only (`--http [port]`, `--host value`, `--browser`, `--ephemeral-after-playback`, `--help`/`-h`); unknown flag, non-integer/out-of-range port (1-65535), `--http` followed by another flag, `--host` without a value, duplicate `--http`/`--host`, and `--browser` without HTTP mode all print usage to stderr and exit 2. `--host` alone now correctly implies HTTP mode on the default port. `--help` prints usage to stdout, exit 0.
+- `src/breezeClient.ts`: `BREEZE_TTS_URL` normalized once at load (trim, strip trailing slashes, empty means default), so request paths never double-slash; `discoverWebSocketUrl` defaults to the same normalized const.
+
+**Tests:**
+- `test/server-args.test.ts` (new): nine usage-error subprocess cases asserting exit 2 + usage + fail-fast (no hang), `--help` exit 0, and a trailing-slash/whitespace `BREEZE_TTS_URL` reaching a fake engine only at single-slash `/v1/voices`. `SERVER_ARGS_OK`; `SERVER_TOOLS_OK` and `MCP_SPEECH_SESSION_E2E_OK` re-verified.
+
 ## Error Log
 
 | Timestamp | Error | Attempt | Resolution |
@@ -91,11 +101,11 @@ Use this file as the chronological record of work performed, files changed, vali
 
 | Question | Answer |
 |----------|--------|
-| Where am I? | Phase 6 complete; starting Phase 7 (fail-fast args) |
+| Where am I? | Phase 7 complete; starting Phase 8 (test infra/CI) |
 | Where am I going? | Phases 2–9: chain hardening, isError, CLI cleanup, text cap, cast cache, fail-fast args, test infra/CI, docs/packaging |
 | What's the goal? | Fix review items 1, 3, 4, 6 (drop flags), 7, 8, 10, 11, 13, 14; items 2, 5, 9, 12 explicitly excluded |
 | What have I learned? | One systemic async pattern (poisonable promise chains + orphaned waiters) accounts for the crash/hang risks; tests exist but are unwired and partly engine-bound; CLI job flags never worked cross-process. See findings.md |
-| What have I done? | Phases 1–6 done: decisions through cast cache |
+| What have I done? | Phases 1–7 done: decisions through fail-fast args |
 
 ---
 
