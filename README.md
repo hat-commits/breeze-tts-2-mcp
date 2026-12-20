@@ -56,6 +56,7 @@ Generic (any stdio MCP client): command `node .../dist/src/server.js`.
 | --- | --- | --- |
 | `BREEZE_TTS_URL` | `http://127.0.0.1:1923` | Breeze server base URL |
 | `BREEZE_TTS_WS_URL` | discovered from Breeze `/health` | WebSocket URL override. Set it for a custom `--ws-port`, a reverse proxy, or an engine without health discovery |
+| `BREEZE_TTS_CONTROL_TIMEOUT_S` | `30` | How long to wait for a Breeze control ack (`started`, `instruction_set`, `done`, `cancelled`) before failing the call, in seconds (range 1–600) |
 | `BREEZE_TTS_BROWSER_TOKEN` | unset | Required when the browser bridge listens on a non-loopback address. Enter it in the browser prompt; never put it in the URL |
 | `BREEZE_TTS_MAX_SESSIONS` | `4` | Maximum concurrent streaming sessions (1–16) |
 | `BREEZE_TTS_SESSION_MAX_CHARS` | `100000` | Maximum text length per session, in characters |
@@ -274,6 +275,7 @@ player, so they run anywhere:
 | `test/speech-sessions.test.ts` | streaming session lifecycle, listener isolation |
 | `test/streaming-wav.test.ts` | streaming WAV writer |
 | `test/breeze-websocket.test.ts` | engine WS protocol; send-failure recovery |
+| `test/control-timeout.test.ts` | `BREEZE_TTS_CONTROL_TIMEOUT_S` override on control acks |
 | `test/playback-lock.test.ts` | cross-process playback lock: contention + crash recovery |
 | `test/playback-resilience.test.ts` | lock-timeout recovery, hung-player watchdog, streaming gap watchdog |
 | `test/split-textclean.test.ts` | sentence splitting caps, speech-text cleanup |

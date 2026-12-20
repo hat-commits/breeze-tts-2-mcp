@@ -4,7 +4,16 @@ import { BREEZE_TTS_URL } from "./breezeClient.ts";
 
 export const BREEZE_TTS_WS_URL = process.env.BREEZE_TTS_WS_URL;
 const CONNECT_TIMEOUT_MS = 10_000;
-const CONTROL_TIMEOUT_MS = 15_000;
+// Deadline for control acks (started / instruction_set / done / cancelled),
+// in whole seconds. The default leaves room to drain a pending text backlog
+// before "done"; raise it for slow engines, shrink it in tests (read at
+// module load).
+const CONTROL_TIMEOUT_S = envInt("BREEZE_TTS_CONTROL_TIMEOUT_S", 30, 1, 600);
+
+function envInt(name: string, fallback: number, min: number, max: number): number {
+	const parsed = Number(process.env[name]);
+	return Number.isSafeInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
+}
 
 export type SessionState =
 	| "connecting"
@@ -249,8 +258,8 @@ export class BreezeWebSocketSession extends EventEmitter {
 		});
 		const timer = setTimeout(() => {
 			this.removeWaiter(type, waiter);
-			rejectWaiter(new Error(`Timed out waiting for Breeze '${type}' message`));
-		}, CONTROL_TIMEOUT_MS);
+			rejectWaiter(new Error(`Timed out waiting for Breeze '${type}' message after ${CONTROL_TIMEOUT_S}s`));
+		}, CONTROL_TIMEOUT_S * 1000);
 		const waiter = (message: BreezeControlMessage) => {
 			clearTimeout(timer);
 			if (message.type === "error") rejectWaiter(new Error(String(message.message ?? "Breeze WebSocket error")));
