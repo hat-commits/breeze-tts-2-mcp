@@ -30,7 +30,14 @@ wss.on("connection", (socket) => {
 			socket.send(JSON.stringify({ type: "speaking", text: message.text }));
 			socket.send(Buffer.from([1, 0, 2, 0]));
 		}
-		if (message.type === "end") socket.send(JSON.stringify({ type: "done" }));
+		if (message.type === "end") {
+			// the engine protocol speaks end text (speaking echo + audio) before "done"
+			if (message.text) {
+				socket.send(JSON.stringify({ type: "speaking", text: message.text }));
+				socket.send(Buffer.from([1, 0, 2, 0]));
+			}
+			socket.send(JSON.stringify({ type: "done" }));
+		}
 		if (message.type === "cancel") socket.send(JSON.stringify({ type: "cancelled" }));
 	});
 });

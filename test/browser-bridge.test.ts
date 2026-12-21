@@ -30,7 +30,14 @@ breeze.on("connection", (socket) => {
 			socket.send(JSON.stringify({ type: "speaking", text: message.text }));
 			socket.send(Buffer.from([10, 0, 20, 0]));
 		}
-		if (message.type === "end") socket.send(JSON.stringify({ type: "done" }));
+		if (message.type === "end") {
+			// the engine protocol speaks end text (speaking echo + audio) before "done"
+			if (message.text) {
+				socket.send(JSON.stringify({ type: "speaking", text: message.text }));
+				socket.send(Buffer.from([10, 0, 20, 0]));
+			}
+			socket.send(JSON.stringify({ type: "done" }));
+		}
 		if (message.type === "cancel") socket.send(JSON.stringify({ type: "cancelled" }));
 		if (message.type === "instruction") socket.send(JSON.stringify({ type: "instruction_set" }));
 	});

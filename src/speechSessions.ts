@@ -6,12 +6,37 @@ import { DiscardWavWriter, StreamingWavWriter, type SessionAudioWriter } from ".
 import { resolveSaveOutput } from "./breezeClient.ts";
 import { BreezeWebSocketSession, type BreezeSessionOptions, type SessionState } from "./breezeWebSocket.ts";
 import { openStreamingPlayback, playWavFile, queueWavFile, type StreamingPlaybackSink } from "./speech.ts";
+import { splitIntoChunks } from "./split.ts";
 
 const MAX_ACTIVE = envInt("BREEZE_TTS_MAX_SESSIONS", 4, 1, 16);
 const MAX_RETAINED = envInt("BREEZE_TTS_SESSION_HISTORY", 40, 5, 200);
 const MAX_TEXT_CHARS = envInt("BREEZE_TTS_SESSION_MAX_CHARS", 100_000, 1_000, 1_000_000);
 const MAX_AUDIO_BYTES = envInt("BREEZE_TTS_SESSION_MAX_BYTES", 128 * 1024 * 1024, 1024, 0xffff_ff00);
 const IDLE_MS = envInt("BREEZE_TTS_SESSION_IDLE_MS", 10 * 60_000, 250, 24 * 60 * 60_000);
+/**
+ * Session text is spoken piece by piece, and one Breeze generation pass covers
+ * one piece: past roughly this many characters a single pass runs out of new
+ * frames mid-word (the engine's `max_new_tokens` frame cap cannot be raised
+ * over the WebSocket) and the audio cuts off at full voice level. The one-shot
+ * `speak` path chunks at 300 characters for exactly this reason, so the
+ * session path reuses the same sentence-boundary cap.
+ */
+const MAX_PIECE_CHARS = 300;
+
+/**
+ * Characters that count toward "was this text actually spoken". The engine
+ * echoes the exact text of every piece it starts via `speaking` messages;
+ * whitespace is trimmed at piece boundaries and is not speech, so both sides
+ * of the ledger count non-whitespace characters only.
+ */
+function spokenChars(text: string): number {
+	let count = 0;
+	for (const ch of text) {
+		const code = ch.charCodeAt(0);
+		if (code > 0x20 && !(code >= 0x7f && code <= 0x9f)) count++;
+	}
+	return count;
+}
 
 type PlaybackMode = "stream" | "after";
 
@@ -53,6 +78,10 @@ interface ManagedSession {
 	sampleRate: number;
 	format?: string;
 	textChars: number;
+	/** Non-whitespace characters of accepted text (incl. the final text). */
+	acceptedSpeechChars: number;
+	/** Non-whitespace characters echoed back by the engine's `speaking` events. */
+	spokenSpeechChars: number;
 	bytesReceived: number;
 	speaking?: string;
 	queued: boolean;
@@ -146,13 +175,14 @@ export async function startSpeechSession(options: StartSessionOptions = {}): Pro
 			id, createdAt: now, updatedAt: now, state: "ready", voiceId: options.voiceId,
 			play: options.play ?? true, playbackMode, saveOutput, ephemeral,
 			breeze, writer, sampleRate: breeze.sampleRate ?? 24_000, format: breeze.format,
-			textChars: 0, bytesReceived: 0, queued: false, audioListeners: new Set(),
+			textChars: 0, acceptedSpeechChars: 0, spokenSpeechChars: 0, bytesReceived: 0, queued: false, audioListeners: new Set(),
 			ioChain: Promise.resolve(), commandChain: Promise.resolve(),
 		};
 		sessions.set(id, record);
 		breeze.on("audio", (chunk: Buffer) => acceptAudio(record, chunk));
 		breeze.on("speaking", (message: { text?: unknown }) => {
 			record.speaking = typeof message.text === "string" ? message.text : undefined;
+			if (typeof message.text === "string") record.spokenSpeechChars += spokenChars(message.text);
 			record.queued = false;
 			touch(record);
 		});
@@ -188,8 +218,21 @@ export async function sendSpeechText(id: string, text: string, flush = false): P
 	if (text.length > 50_000) throw new Error("A single text submission is limited to 50,000 characters");
 	if (record.textChars + text.length > MAX_TEXT_CHARS) throw new Error(`Session text exceeds the ${MAX_TEXT_CHARS}-character limit`);
 	record.textChars += text.length;
+	record.acceptedSpeechChars += spokenChars(text);
 	touch(record);
-	await enqueueCommand(record, () => record.breeze.sendText(text, flush));
+	// Speak submission-sized text as speak does: one Breeze pass per
+	// sentence-boundary piece of at most MAX_PIECE_CHARS characters. Every
+	// piece but the last is complete sentence text, so it goes as a `flush`
+	// piece ("use flush when the client has already split the text itself");
+	// the last piece keeps the caller's flush flag so a non-flushed fragment
+	// still glues onto the next submission in the engine's buffer.
+	const pieces = splitIntoChunks(text, MAX_PIECE_CHARS);
+	await enqueueCommand(record, async () => {
+		for (let index = 0; index < pieces.length; index++) {
+			const last = index + 1 === pieces.length;
+			await record.breeze.sendText(pieces[index], last ? flush : true);
+		}
+	});
 	return snapshot(record);
 }
 
@@ -206,7 +249,10 @@ export async function endSpeechSession(id: string, finalText?: string): Promise<
 	if (record.finalizePromise) return record.finalizePromise;
 	if (record.state !== "generating") throw new Error(`Session ${id} cannot end (${record.state})`);
 	if (finalText && record.textChars + finalText.length > MAX_TEXT_CHARS) throw new Error(`Session text exceeds the ${MAX_TEXT_CHARS}-character limit`);
-	if (finalText) record.textChars += finalText.length;
+	if (finalText) {
+		record.textChars += finalText.length;
+		record.acceptedSpeechChars += spokenChars(finalText);
+	}
 	record.state = "ending";
 	touch(record);
 	record.finalizePromise = (async () => {
@@ -214,6 +260,19 @@ export async function endSpeechSession(id: string, finalText?: string): Promise<
 			await record.breeze.end(finalText);
 		});
 		await record.ioChain;
+		// The engine's "done" only means its own queue ran empty. Trusting it
+		// alone lets a lost or truncated piece end the session as success with
+		// partial audio; the `speaking` echoes say what was actually spoken.
+		const unsaidChars = record.acceptedSpeechChars - record.spokenSpeechChars;
+		if (unsaidChars > 0) {
+			throw new Error(
+				`Breeze finished the session without speaking ${unsaidChars} of ${record.acceptedSpeechChars} ` +
+				`accepted characters, so the audio would be incomplete; retry with speak instead of reusing this take`,
+			);
+		}
+		if (record.acceptedSpeechChars > 0 && record.bytesReceived === 0) {
+			throw new Error("Breeze finished the session without generating any audio for the accepted text");
+		}
 		const result = await record.writer.finalize(record.sampleRate);
 		record.wavPath = result.wavPath;
 		record.audioSeconds = result.audioSeconds;
