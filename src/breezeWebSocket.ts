@@ -4,9 +4,11 @@ import { BREEZE_TTS_URL } from "./breezeClient.ts";
 
 export const BREEZE_TTS_WS_URL = process.env.BREEZE_TTS_WS_URL;
 const CONNECT_TIMEOUT_MS = 10_000;
-// Deadline for control acks (started / instruction_set / done / cancelled),
-// in whole seconds. The default leaves room to drain a pending text backlog
-// before "done"; raise it for slow engines, shrink it in tests (read at
+// Idle limit for control acks (started / instruction_set / done / cancelled),
+// in whole seconds. The wait fails only after this much engine SILENCE —
+// audio frames, "speaking"/"queued" notices and other inbound messages re-arm
+// it — so a slow engine that is still generating never trips it while a dead
+// one still fails. Raise it for slow engines, shrink it in tests (read at
 // module load).
 const CONTROL_TIMEOUT_S = envInt("BREEZE_TTS_CONTROL_TIMEOUT_S", 30, 1, 600);
 
@@ -48,6 +50,8 @@ export class BreezeWebSocketSession extends EventEmitter {
 	private formatValue?: string;
 	private sendChain: Promise<void> = Promise.resolve();
 	private controlWaiters = new Map<string, Array<(message: BreezeControlMessage) => void>>();
+	/** Re-arms every armed waiter timer; inbound activity proves the engine is alive. */
+	private waiterArms = new Set<() => void>();
 	private closed = false;
 
 	private constructor(
@@ -256,18 +260,32 @@ export class BreezeWebSocketSession extends EventEmitter {
 			resolveWaiter = resolve;
 			rejectWaiter = reject;
 		});
-		const timer = setTimeout(() => {
-			this.removeWaiter(type, waiter);
-			rejectWaiter(new Error(`Timed out waiting for Breeze '${type}' message after ${CONTROL_TIMEOUT_S}s`));
-		}, CONTROL_TIMEOUT_S * 1000);
-		const waiter = (message: BreezeControlMessage) => {
+		let timer: NodeJS.Timeout;
+		const settle = () => {
 			clearTimeout(timer);
+			this.waiterArms.delete(arm);
+		};
+		// Idle deadline, not a wall clock: any inbound engine message re-arms
+		// the timer, so a "done" that legitimately takes minutes while audio
+		// is still flowing waits; only engine silence fails the call.
+		const arm = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				this.removeWaiter(type, waiter);
+				settle();
+				rejectWaiter(new Error(`Timed out waiting for Breeze '${type}' message after ${CONTROL_TIMEOUT_S}s without engine activity`));
+			}, CONTROL_TIMEOUT_S * 1000);
+		};
+		const waiter = (message: BreezeControlMessage) => {
+			settle();
 			if (message.type === "error") rejectWaiter(new Error(String(message.message ?? "Breeze WebSocket error")));
 			else resolveWaiter(message);
 		};
 		const existing = this.controlWaiters.get(type) ?? [];
 		existing.push(waiter);
 		this.controlWaiters.set(type, existing);
+		this.waiterArms.add(arm);
+		arm();
 		// Cancellation/timeout rejects this promise, but the awaiter may have
 		// already bailed (e.g. the paired send failed first). Pre-attach a
 		// no-op handler so cancellation never surfaces as an unhandled
@@ -278,8 +296,8 @@ export class BreezeWebSocketSession extends EventEmitter {
 			// Reject and deregister immediately — used when the paired send
 			// fails so no waiter is left to reject unhandled at timeout.
 			cancel: (error: Error) => {
-				clearTimeout(timer);
 				this.removeWaiter(type, waiter);
+				settle();
 				rejectWaiter(error);
 			},
 		};
@@ -292,6 +310,11 @@ export class BreezeWebSocketSession extends EventEmitter {
 	}
 
 	private handleMessage(data: RawData, isBinary: boolean): void {
+		// Every inbound frame is proof the engine is alive and working: re-arm
+		// the idle deadline of any armed control wait (done/started/…).
+		if (this.waiterArms.size > 0) {
+			for (const arm of this.waiterArms) arm();
+		}
 		if (isBinary) {
 			this.emit("audio", toBuffer(data));
 			return;

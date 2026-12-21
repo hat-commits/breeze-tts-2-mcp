@@ -56,7 +56,7 @@ Generic (any stdio MCP client): command `node .../dist/src/server.js`.
 | --- | --- | --- |
 | `BREEZE_TTS_URL` | `http://127.0.0.1:1923` | Breeze server base URL |
 | `BREEZE_TTS_WS_URL` | discovered from Breeze `/health` | WebSocket URL override. Set it for a custom `--ws-port`, a reverse proxy, or an engine without health discovery |
-| `BREEZE_TTS_CONTROL_TIMEOUT_S` | `30` | How long to wait for a Breeze control ack (`started`, `instruction_set`, `done`, `cancelled`) before failing the call, in seconds (range 1–600) |
+| `BREEZE_TTS_CONTROL_TIMEOUT_S` | `30` | How long a Breeze control ack (`started`, `instruction_set`, `done`, `cancelled`) may be awaited before the call fails, in seconds of engine silence (range 1–600). Audio frames and other inbound engine messages re-arm the wait, so slow generation that is still producing audio does not time out |
 | `BREEZE_TTS_BROWSER_TOKEN` | unset | Required when the browser bridge listens on a non-loopback address. Enter it in the browser prompt; never put it in the URL |
 | `BREEZE_TTS_MAX_SESSIONS` | `4` | Maximum concurrent streaming sessions (1–16) |
 | `BREEZE_TTS_SESSION_MAX_CHARS` | `100000` | Maximum text length per session, in characters |
@@ -105,6 +105,13 @@ Sessions belong to this MCP process. The server closes them on shutdown and
 does not restore them after a restart. Idle sessions expire. The server limits
 concurrent sessions, input characters, and output bytes. Defaults are four
 active sessions, 100,000 characters, and 128 MiB per session.
+
+Session text is spoken in the same sentence-boundary pieces `speak` uses (at
+most 300 characters each), submitted piece by piece over the WebSocket, so one
+Breeze generation pass never has to cover an arbitrarily long text. A session
+only reports success when the engine has spoken every accepted character and
+at least some audio arrived; text the engine dropped, or a `done` with no
+audio, ends the session as an error instead of returning partial audio.
 
 Start with `startSpeechSession`. Send fragments with `sendSpeechText`; use
 `updateSpeechSession` to change delivery, then `endSpeechSession` to finish.
@@ -273,6 +280,7 @@ player, so they run anywhere:
 |---|---|
 | `test/save-output.test.ts` | save on/off matrix: env, per-call, batch/streaming defaults, CLI flags |
 | `test/speech-sessions.test.ts` | streaming session lifecycle, listener isolation |
+| `test/session-truncation.test.ts` | session vs `speak` completeness: piece sizes, duration, tail decay, dropped-text and no-audio errors, idle-based control timeout, gateway take |
 | `test/streaming-wav.test.ts` | streaming WAV writer |
 | `test/breeze-websocket.test.ts` | engine WS protocol; send-failure recovery |
 | `test/control-timeout.test.ts` | `BREEZE_TTS_CONTROL_TIMEOUT_S` override on control acks |
